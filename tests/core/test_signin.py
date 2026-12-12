@@ -22,10 +22,13 @@ from tests.core.conftest import (
     APP_NAME,
     FIRST_PROVIDER,
     GATEWAY_ORIGIN,
+    KEYCLOAK_URL,
     SECOND_PROVIDER,
     SECOND_REALM_USER,
     TEST_PASSWORD,
     TEST_USER,
+    TOKEN_CLIENT,
+    TOKEN_CLIENT_SECRET,
     TOOLSET_NAME,
     UPSTREAM_USER,
 )
@@ -234,3 +237,62 @@ def test_the_chooser_lists_both_providers_and_continues_to_the_chosen_one(
     chosen = browser.get(urljoin(GATEWAY_ORIGIN, html.unescape(link.group(1))))
     assert chosen.status_code == HTTPStatus.FOUND
     assert "/realms/dial2/" in chosen.headers["location"]
+
+
+def _keycloak_token(realm: str, username: str) -> str:
+    """A Keycloak access token for one realm's test user, through the realm's token client."""
+    response = httpx.post(
+        f"{KEYCLOAK_URL}/realms/{realm}/protocol/openid-connect/token",
+        data={
+            "grant_type": "password",
+            "client_id": TOKEN_CLIENT,
+            "client_secret": TOKEN_CLIENT_SECRET,
+            "username": username,
+            "password": TEST_PASSWORD,
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return str(response.json()["access_token"])
+
+
+def _credential_status(core_url: str, toolset: str, token: str) -> str | None:
+    """Core's own answer, to that caller, to whether a user-level credential is stored."""
+    response = httpx.get(
+        f"{core_url}/openai/toolsets/toolsets/public/{toolset}",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=30,
+    )
+    assert response.status_code == HTTP_OK, response.text
+    status = response.json()["auth_settings"].get("user_level_auth_status")
+    return None if status is None else str(status)
+
+
+def test_a_credential_is_stored_for_the_second_providers_user_alone(
+    gateway: str, core_url: str, registered_toolset: str
+) -> None:
+    """Core keys the stored credential by the `sub` the gateway copies, so a user who signs
+    in through the second realm gets a credential of their own: Core reports it for that
+    user and leaves the first realm's user exactly as it was."""
+    first = _keycloak_token("dial", TEST_USER)
+    second = _keycloak_token("dial2", SECOND_REALM_USER)
+    first_before = _credential_status(core_url, registered_toolset, first)
+    assert _credential_status(core_url, registered_toolset, second) != "SIGNED_IN"
+
+    session = Browser(rewrites={GATEWAY_ORIGIN: gateway})
+    try:
+        path = f"/dial/toolsets/public/{registered_toolset}/mcp"
+        token = _mint_token(
+            gateway, session, f"{GATEWAY_ORIGIN}{path}", idp=SECOND_PROVIDER
+        )
+    finally:
+        session.close()
+
+    assert _credential_status(core_url, registered_toolset, second) == "SIGNED_IN"
+    assert _credential_status(core_url, registered_toolset, first) == first_before
+    url = f"{gateway}{path}"
+    _mcp(url, token, "initialize", 1)
+    names = [
+        tool["name"] for tool in _mcp(url, token, "tools/list", 2)["result"]["tools"]
+    ]
+    assert names == ["echo"]

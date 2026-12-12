@@ -76,6 +76,14 @@ providers file and remove the `IDP_*` variables. Refresh tokens issued before up
 no provider id and resolve to `default`. Rollback: remove the file and restore `IDP_*`;
 tokens bound to other providers then fail refresh and users sign in again.
 
+## Verified against a real Core
+
+Core keys a stored toolset credential by the caller's `sub`: after a sign-in through a second
+identity provider, Core reports a user-level credential for that provider's user and leaves
+the first provider's user unchanged (`tests/core/test_signin.py`, the credential-isolation
+test). So copying `sub` bare keeps the gateway path and Core's own path on one identity, and
+a `sub` shared by two providers would share a credential.
+
 ## Open Questions
 
 - Whether the audit trail records the provider id as a field (expected: yes, non-credential).

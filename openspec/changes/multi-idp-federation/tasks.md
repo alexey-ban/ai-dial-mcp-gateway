@@ -30,7 +30,7 @@
 
 - [x] 5.1 Add a second throwaway Keycloak realm with fake-credential markers; passes `scripts/check_publication_leaks.py`
 - [x] 5.2 `@pytest.mark.core` end-to-end sign-in through each provider; Core accepts both gateway tokens as distinct users
-- [ ] 5.3 Confirm against Core how per-user state is keyed by `sub`; record the result in the design
+- [x] 5.3 Confirm against Core how per-user state is keyed by `sub`; record the result in the design
 
 ## 6. Docs and checks
 
