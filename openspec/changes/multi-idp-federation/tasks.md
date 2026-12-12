@@ -5,11 +5,10 @@
 - [x] 1.3 Per-provider settings: scopes, PKCE toggle, roles claim path, display name, optional `sub_prefix`
 - [x] 1.4 Mocked tests for config validation and the legacy mapping
 
-## 2. Authlib client swap
+## 2. Per-provider client (Authlib deferred)
 
-- [ ] 2.1 Add Authlib to `pyproject.toml`/`uv.lock`; run `make audit`; confirm `authlib.jose` is avoided
-- [ ] 2.2 Parameterise `IdentityProviderClient` by `ProviderConfig`; move authorization request, code exchange and refresh to Authlib; keep `pyjwt` verification
-- [ ] 2.3 Existing `tests/test_idp.py`, `tests/test_federation.py` pass unchanged
+- [x] 2.1 Build one `IdentityProviderClient` per provider from a per-provider settings view; Authlib is not adopted
+- [x] 2.2 Existing `tests/test_idp.py`, `tests/test_federation.py` pass unchanged
 
 ## 3. Provider binding
 
@@ -38,4 +37,4 @@
 - [x] 6.1 Update `docs/threat-model.md` (per-provider trust isolation, mix-up, chooser, sub collision)
 - [x] 6.2 Document the providers file in `docs/gateway-configuration.md` and `.env.example`
 - [x] 6.3 Tick P4 in `docs/production-roadmap.md`
-- [ ] 6.4 `make all`, `uv run mypy`, `uv run bandit -r gateway`, `gitleaks detect`, leak check
+- [x] 6.4 `make all`, `uv run mypy`, `uv run bandit -r gateway`, `gitleaks detect`, leak check

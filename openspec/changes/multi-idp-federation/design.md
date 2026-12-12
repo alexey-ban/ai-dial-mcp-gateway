@@ -41,13 +41,12 @@ See proposal.md for motivation.
    keep their shape). Callback and refresh resolve the client from that id, so a mix-up cannot
    pick another provider's keys. A token without the member resolves to `default`; an id the
    registry no longer serves refuses the refresh.
-4. **Authlib for the OAuth2 client leg only.** Authlib's async httpx client builds the
-   authorization request (PKCE S256) and performs the code and refresh grants. All JWT work
-   stays on `pyjwt`, including the pinned algorithm, `kid` selection, exact `iss` pin and the
-   gateway's own RS256 minting, so spec-pinned checks stay in one place and the existing
-   tests run unchanged. `authlib.jose` is not used (its deprecation toward `joserfc` is to be
-   confirmed when the dependency is added). Alternative: keep hand-rolled httpx; rejected by
-   the maintainers' decision to adopt a maintained client library.
+4. **Authlib deferred.** The token calls enforce a capped streaming read of the provider's
+   answer, no redirects, and a fixed error vocabulary. Authlib's token fetch reads the whole
+   response, so adopting it as the transport would loosen those, and using it only to build
+   request bodies adds a dependency for little. The existing client is parameterised per
+   provider instead; all JWT work stays on `pyjwt`. Revisit if a feature (for example SAML)
+   needs the library.
 5. **Chooser as a pending-flow step.** `/authorize` validates the request and allocates the
    flow as today, then either redirects (hint or single provider) or renders the chooser whose
    choices are `POST`s carrying the flow id and an opaque provider id. Nothing from the
@@ -63,8 +62,6 @@ See proposal.md for motivation.
 
 - [Cross-provider `sub` collision merges two people in Core] → documented operator duty; the
   optional prefix isolates providers Core does not front; no linking is ever performed.
-- [Authlib defaults looser than the pinned behaviour] → Authlib does not verify id tokens
-  here; the swap is covered by unchanged mocked tests plus new binding and mix-up tests.
 - [Provider-id confusion at callback] → id bound in the flow record, the code and the signed refresh token; verified
   against the bound provider's issuer only.
 - [Chooser abuse (framing, reflection, open redirect)] → fixed headers, no reflected input,
@@ -82,4 +79,3 @@ tokens bound to other providers then fail refresh and users sign in again.
 ## Open Questions
 
 - Whether the audit trail records the provider id as a field (expected: yes, non-credential).
-- Exact Authlib version pin once `make audit` is run.

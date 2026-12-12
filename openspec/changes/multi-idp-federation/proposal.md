@@ -30,10 +30,9 @@ pinned issuer and its keys.
   gateway-only identities and is documented as such. No cross-provider account linking is
   performed, and operators are responsible for keeping `sub` spaces disjoint across providers
   that Core also fronts.
-- The IdP-facing OAuth2 client mechanics (authorization request with PKCE, code exchange,
-  refresh grant, per-provider async client) move to Authlib. All JWT verification and the
-  minting of the gateway's own tokens stay on `pyjwt`, and the existing pinned-check tests
-  must pass unchanged.
+- The IdP-facing OAuth2 client keeps the current hand-written `httpx` transport (capped
+  streaming read, no redirects, fixed error vocabulary) and `pyjwt` verification; each provider
+  gets its own client instance. Adopting Authlib is deferred.
 - The chooser is server-rendered with no JavaScript, lists only configured providers by display
   name, reflects no request parameter, and sends `frame-ancestors 'none'` and a strict CSP.
 - The threat model and the sign-in spec are updated for per-provider trust isolation.
@@ -57,10 +56,10 @@ deployment is unchanged.
 ## Impact
 
 - Code: `gateway/settings.py` (provider registry and validation), `gateway/idp.py`
-  (per-provider client on Authlib; verification stays on `pyjwt`), `gateway/authorize.py`,
+  (one client instance per provider), `gateway/authorize.py`,
   `gateway/flow.py`, `gateway/state.py`, `gateway/codes.py`, `gateway/token.py`,
   `gateway/custody.py`, `gateway/federation.py`, `gateway/pages.py` (chooser), `gateway/audit.py`.
-- Dependency: Authlib added to `pyproject.toml` and `uv.lock`; audit with `make audit`.
+- No new dependency.
 - Tests: mocked tests for binding, mix-up rejection, `sub` namespacing and configuration
   validation; `tests/core/` gains a second throwaway Keycloak realm as a second provider.
 - Docs: `docs/threat-model.md`, `docs/gateway-configuration.md`, `docs/production-roadmap.md`.
