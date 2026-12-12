@@ -290,6 +290,16 @@ if you have nothing to set; the container will not start without it. It may hold
 `GIT_USER_NAME`, `GIT_USER_EMAIL` and a repository-scoped `GH_TOKEN`, lives outside the
 workspace, and is never committed.
 
+**Rootless Podman.** Podman maps the host user to root inside a container, so the `node`
+user cannot write the host-owned checkout (`.env`, for one). Set
+`DEVCONTAINER_USERNS=keep-id` in the environment that starts the editor (for example
+`export DEVCONTAINER_USERNS=keep-id` in `~/.profile`, then log in again) to map the host
+user to the same uid in the workspace container. It applies to the `workspace` service
+only: the router shares its network namespace and the other services own files in their
+images, and both break under a user namespace applied to every container. Leave it unset
+for Docker, which rejects the value. A home volume created before the setting was added
+keeps its old ownership: re-own it once with `podman unshare chown -R 0:0 <volume path>`.
+
 **Mounts.** `~/.agents` is mounted read-only (skills are installed on the host);
 `~/.claude` and `~/.claude.json` are read-write, because Claude Code keeps its sessions
 and state there. The container is not a sandbox against the host: anything that runs in it

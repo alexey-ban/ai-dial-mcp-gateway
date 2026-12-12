@@ -10,6 +10,12 @@ services:
     # Podman stores an unqualified name under `docker.io/library/`, which the Dev Containers
     # UID-update step (it builds `FROM localhost/<image>`) then cannot find.
     image: localhost/dial-mcp-gateway-workspace:dev
+    # Rootless Podman maps the host user to root in a container, so `node` could not write
+    # the host-owned workspace files. Podman users set DEVCONTAINER_USERNS=keep-id in the
+    # environment that starts the editor; it applies to this service only, because the
+    # router shares the workspace's network namespace and the other services own files in
+    # their images. Unset (Docker) leaves the default.
+    userns_mode: "${DEVCONTAINER_USERNS:-}"
     # The developer's own optional values (git identity, GH_TOKEN), outside the workspace.
     # The file must exist; an empty one is fine.
     env_file:
