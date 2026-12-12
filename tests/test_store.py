@@ -889,9 +889,11 @@ def test_a_failed_rename_still_refuses_the_registration(
 
     monkeypatch.setattr(Path, "replace", failing_replace)
 
-    with pytest.raises(RegistrationError, match="could not be written"):
+    with pytest.raises(RegistrationError, match="could not be saved") as refusal:
         store.add(new_client_id(), [LOOPBACK_REDIRECT_URI], "a client")
 
+    # The client-facing message never names where the store lives.
+    assert str(tmp_path) not in str(refusal.value)
     assert not store.is_full()
     assert not store_path.exists()
     assert list(tmp_path.iterdir()) == []
@@ -946,7 +948,7 @@ def test_a_store_that_cannot_be_written_refuses_the_registration(
 
     monkeypatch.setattr(store, "_save", failing_save)
 
-    with pytest.raises(RegistrationError, match="could not be written"):
+    with pytest.raises(RegistrationError, match="could not be saved"):
         store.add(new_client_id(), [LOOPBACK_REDIRECT_URI], "a client")
     # And the in-memory map does not claim a registration the store does not hold.
     assert not store.is_full()
