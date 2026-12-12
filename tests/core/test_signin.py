@@ -6,17 +6,24 @@ and the upstream's) are driven over HTTP by `tests/core/signin.py`.
 
 from __future__ import annotations
 
+import html
 import json
+import re
 from collections.abc import Iterator
+from http import HTTPStatus
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin
 
 import httpx
+import jwt
 import pytest
 
 from tests.core.conftest import (
     APP_NAME,
+    FIRST_PROVIDER,
     GATEWAY_ORIGIN,
+    SECOND_PROVIDER,
+    SECOND_REALM_USER,
     TEST_PASSWORD,
     TEST_USER,
     TOOLSET_NAME,
@@ -31,6 +38,7 @@ CLIENT_REDIRECT = "http://127.0.0.1:8767/callback"
 MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
 CREDENTIALS = {
     "dial": Credentials(TEST_USER, TEST_PASSWORD),
+    "dial2": Credentials(SECOND_REALM_USER, TEST_PASSWORD),
     "upstream": Credentials(UPSTREAM_USER, TEST_PASSWORD),
 }
 
@@ -52,8 +60,14 @@ def _register_client(gateway: str) -> str:
     return str(response.json()["client_id"])
 
 
-def _mint_token(gateway: str, browser: Browser, resource: str) -> str:
-    """Run the authorization-code flow for `resource` and return the gateway's token."""
+def _mint_token(
+    gateway: str, browser: Browser, resource: str, idp: str = FIRST_PROVIDER
+) -> str:
+    """Run the authorization-code flow for `resource` and return the gateway's token.
+
+    The test gateway fronts two identity providers, so each flow names the one it signs in
+    through.
+    """
     client_id = _register_client(gateway)
     pkce = new_pkce()
     query = urlencode(
@@ -65,6 +79,7 @@ def _mint_token(gateway: str, browser: Browser, resource: str) -> str:
             "code_challenge": pkce.challenge,
             "code_challenge_method": "S256",
             "state": pkce.state,
+            "idp": idp,
         }
     )
     returned = drive_sign_in(
@@ -162,3 +177,60 @@ def test_sign_in_reaches_the_protected_upstream(
     names = [tool["name"] for tool in listing["result"]["tools"]]
     assert names == ["echo"], listing
     assert TOOLSET_NAME in path
+
+
+def _app_resource() -> str:
+    return f"{GATEWAY_ORIGIN}/apps/{APP_NAME}/mcp"
+
+
+def _claims(token: str) -> dict[str, Any]:
+    payload: dict[str, Any] = jwt.decode(token, options={"verify_signature": False})
+    return payload
+
+
+def test_each_provider_signs_in_as_its_own_user(
+    gateway: str, registered_app: str
+) -> None:
+    """The same gateway signs a user in through either realm, and Core accepts both
+    gateway tokens: each user's identity token is validated by its own provider entry, and
+    the two users are distinct subjects (the gateway copies each realm's own `sub`)."""
+    subjects = []
+    for provider in (FIRST_PROVIDER, SECOND_PROVIDER):
+        session = Browser(rewrites={GATEWAY_ORIGIN: gateway})
+        try:
+            token = _mint_token(gateway, session, _app_resource(), idp=provider)
+        finally:
+            session.close()
+        url = f"{gateway}/apps/{registered_app}/mcp"
+        _mcp(url, token, "initialize", 1)
+        listing = _mcp(url, token, "tools/list", 2)
+        assert listing["result"]["tools"][0]["name"] == "echo"
+        subjects.append(_claims(token)["sub"])
+    assert subjects[0] != subjects[1]
+
+
+def test_the_chooser_lists_both_providers_and_continues_to_the_chosen_one(
+    gateway: str, browser: Browser
+) -> None:
+    client_id = _register_client(gateway)
+    pkce = new_pkce()
+    query = urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": CLIENT_REDIRECT,
+            "response_type": "code",
+            "resource": _app_resource(),
+            "code_challenge": pkce.challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    page = browser.get(f"{GATEWAY_ORIGIN}/dial/authorize?{query}")
+    assert page.status_code == HTTP_OK, page.text
+    assert "First realm" in page.text
+    assert "Second realm" in page.text
+
+    link = re.search(r'<a href="([^"]+)">Second realm</a>', page.text)
+    assert link is not None
+    chosen = browser.get(urljoin(GATEWAY_ORIGIN, html.unescape(link.group(1))))
+    assert chosen.status_code == HTTPStatus.FOUND
+    assert "/realms/dial2/" in chosen.headers["location"]

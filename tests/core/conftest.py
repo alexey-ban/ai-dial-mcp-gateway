@@ -7,6 +7,7 @@ every contributor without the stack) never touches the network. Start the stack 
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -42,6 +43,17 @@ GATEWAY_ORIGIN = "http://localhost:8090"
 GATEWAY_INTERNAL_URL = "http://127.0.0.1:8091"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATEWAY_WAIT_SECONDS = 60
+
+# The two identity providers the test gateway fronts. `dial` is the stack's first realm, with
+# the gateway client the provisioning script manages (its values come from `.env`); `dial2` is
+# the second realm, whose gateway client is defined in its own realm export.
+FIRST_PROVIDER = "dial"
+SECOND_PROVIDER = "dial2"
+SECOND_REALM_USER = "second-user"
+SECOND_CLIENT_ID = "dial-mcp-proxy-2"
+# The second realm's gateway client secret, as its realm export carries it.
+# FAKE TEST CREDENTIAL - not a real secret
+SECOND_CLIENT_SECRET = "TEST-ONLY-not-a-real-secret"  # gitleaks:allow
 
 
 def pytest_collection_modifyitems(
@@ -114,8 +126,9 @@ def gateway(core_url: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator
         pytest.fail(".env is missing: run scripts/core.sh up first")
     workdir = tmp_path_factory.mktemp("gateway")
     log_path = workdir / "gateway.log"
+    (workdir / ".env").write_text(_workdir_env(workdir), encoding="utf-8")
     env = {
-        **os.environ,
+        **{k: v for k, v in os.environ.items() if not k.startswith("IDP_")},
         "DIAL_CORE_BASE_URL": core_url,
         "GATEWAY_PUBLIC_ORIGIN": GATEWAY_ORIGIN,
         "GATEWAY_INTERNAL_PORT": "8091",
@@ -124,11 +137,12 @@ def gateway(core_url: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator
         # The router's published port reaches the gateway from one local address, so the
         # per-source bound would count the whole suite against a single source.
         "GATEWAY_RATE_PER_SOURCE_PER_MINUTE": "600",
+        "PYTHONPATH": str(REPO_ROOT),
     }
     with log_path.open("wb") as log:
         process = subprocess.Popen(
             [sys.executable, "-m", "gateway"],
-            cwd=REPO_ROOT,
+            cwd=workdir,
             env=env,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -143,6 +157,70 @@ def gateway(core_url: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+
+
+def _env_file_values(path: Path) -> dict[str, str]:
+    """The `KEY=VALUE` pairs of a dotenv file, comments and blanks skipped, quotes kept."""
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, _, value = stripped.partition("=")
+        values[key.strip()] = value.strip().strip("\"'")
+    return values
+
+
+def _workdir_env(workdir: Path) -> str:
+    """The gateway's env file for the run: the repo's `.env` minus the single-provider
+    settings, plus a providers file naming both realms.
+
+    The gateway reads `.env` from its working directory, so it runs from a scratch directory
+    holding this file. The single-provider `IDP_*` values are replaced by `IDP_PROVIDERS_FILE`
+    (the two spellings cannot be mixed); the first provider carries the same values the
+    single-provider configuration did, so it is the stack's own gateway client unchanged.
+    """
+    source = REPO_ROOT / ".env"
+    values = _env_file_values(source)
+    first_secret = workdir / "first-provider-secret"
+    first_secret.write_text(values["IDP_CLIENT_SECRET"], encoding="utf-8")
+    second_secret = workdir / "second-provider-secret"
+    second_secret.write_text(SECOND_CLIENT_SECRET, encoding="utf-8")
+    first_backchannel = values.get("IDP_BACKCHANNEL_BASE_URL", KEYCLOAK_URL)
+    session_bound = int(values.get("IDP_SSO_SESSION_MAX_SECONDS", "86400"))
+    providers = {
+        "providers": [
+            {
+                "id": FIRST_PROVIDER,
+                "display_name": "First realm",
+                "issuer": values["IDP_ISSUER"],
+                "backchannel_base_url": first_backchannel,
+                "client_id": values.get("IDP_CLIENT_ID", "dial-mcp-proxy"),
+                "client_secret_file": str(first_secret),
+                "client_scopes": values.get("IDP_CLIENT_SCOPES", "profile,email"),
+                "sso_session_max_seconds": session_bound,
+            },
+            {
+                "id": SECOND_PROVIDER,
+                "display_name": "Second realm",
+                "issuer": f"{KEYCLOAK_URL}/realms/dial2",
+                "backchannel_base_url": KEYCLOAK_URL,
+                "client_id": SECOND_CLIENT_ID,
+                "client_secret_file": str(second_secret),
+                "client_scopes": "profile,email",
+                "sso_session_max_seconds": session_bound,
+            },
+        ]
+    }
+    providers_path = workdir / "providers.json"
+    providers_path.write_text(json.dumps(providers), encoding="utf-8")
+    kept = [
+        line
+        for line in source.read_text(encoding="utf-8").splitlines()
+        if not line.strip().startswith("IDP_")
+    ]
+    kept.append(f"IDP_PROVIDERS_FILE={providers_path}")
+    return "\n".join(kept) + "\n"
 
 
 def _wait_for_gateway(process: subprocess.Popen[bytes], log_path: Path) -> None:
