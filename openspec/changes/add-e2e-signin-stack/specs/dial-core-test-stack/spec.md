@@ -19,6 +19,16 @@ user. Every secret-shaped value in its export MUST be a fake carrying a `TEST-ON
 - **WHEN** `python3 scripts/check_publication_leaks.py` runs on the tracked tree containing the export
 - **THEN** it exits 0 and `scripts/leak-baseline.json` has no entry for it
 
+#### Scenario: A registered client can request every scope the realm advertises
+
+- **WHEN** Core registers a client at the `upstream` realm and the gateway's authorization request carries the realm's whole `scopes_supported`, which Core copies into the toolset's public settings and a registration cannot override
+- **THEN** the realm accepts the request: each advertised scope is assigned to the client by default or as optional, so no `invalid_scope` answer is returned
+
+#### Scenario: The seeded user can grant an offline token
+
+- **WHEN** Core exchanges the authorization code for the seeded user, the request including `offline_access`
+- **THEN** the realm issues the token: the user holds the `offline_access` realm role, so the answer is never "offline tokens not allowed"
+
 ### Requirement: The stack contains an OAuth-protected MCP fixture
 
 The stack MUST include an MCP fixture that refuses a request without a valid bearer token

@@ -168,12 +168,16 @@ def _wait_for_gateway(process: subprocess.Popen[bytes], log_path: Path) -> None:
 def registered_toolset(core_url: str, user_token: str) -> str:
     """Register the OAuth-protected fixture as a toolset, idempotently.
 
+    The toolset lives in the `public` bucket: the gateway reads it as `toolsets/public/<name>`
+    through Core's deployment resolution, which refuses a stored toolset in the `platform`
+    bucket under that id even to its admin author.
+
     The write is a fresh create each time so Core repeats its client registration at the
     upstream realm. Core stores the first allowlisted redirect URI as the toolset's own, so
     the gateway's upstream callback must come first there; the stack's configuration
     carries it first.
     """
-    url = f"{core_url}/v1/toolsets/platform/{TOOLSET_NAME}"
+    url = f"{core_url}/v1/toolsets/public/{TOOLSET_NAME}"
     headers = {"Authorization": f"Bearer {user_token}"}
     httpx.delete(url, headers=headers, timeout=30)
     response = httpx.put(

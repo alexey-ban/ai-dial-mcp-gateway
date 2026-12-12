@@ -138,7 +138,7 @@ def test_discovery_and_dynamic_registration(
     assert document["issuer"] == GATEWAY_ORIGIN
     assert document["registration_endpoint"].endswith("/dial/register")
 
-    resource_path = f"/dial/toolsets/platform/{registered_toolset}/mcp"
+    resource_path = f"/dial/toolsets/public/{registered_toolset}/mcp"
     resource = httpx.get(
         f"{gateway}/.well-known/oauth-protected-resource{resource_path}", timeout=30
     )
@@ -154,7 +154,7 @@ def test_sign_in_reaches_the_protected_upstream(
     """Authorize, identity login, upstream login, code exchange, credential establishment,
     then `tools/list` through Core. The upstream answers only to a token it verified, so
     seeing its tool proves the credential reached it."""
-    path = f"/dial/toolsets/platform/{registered_toolset}/mcp"
+    path = f"/dial/toolsets/public/{registered_toolset}/mcp"
     token = _mint_token(gateway, browser, f"{GATEWAY_ORIGIN}{path}")
     url = f"{gateway}{path}"
     _mcp(url, token, "initialize", 1)

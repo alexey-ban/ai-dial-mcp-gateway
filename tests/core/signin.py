@@ -93,6 +93,12 @@ class Browser:
         return self._client.post(self._rewrite(url), data=form)
 
 
+def _page_text(body: str) -> str:
+    """A page's visible text, for an error message: no styles, no tags, one line."""
+    without_style = re.sub(r"(?is)<style.*?</style>", " ", body)
+    return " ".join(re.sub(r"(?s)<[^>]+>", " ", without_style).split())
+
+
 def _safe(url: str) -> str:
     """A URL without its query string: a hop's query can carry a code or a token."""
     parsed = urlparse(url)
@@ -126,7 +132,7 @@ def drive_sign_in(
         if response.status_code != HTTP_OK:
             _fail(
                 f"{_safe(url)} answered HTTP {response.status_code}",
-                response.text[:300],
+                _page_text(response.text)[:300],
             )
         step = _answer_page(url, response.text, credentials)
     _fail("the chain never reached the client redirect", redirect_uri)
