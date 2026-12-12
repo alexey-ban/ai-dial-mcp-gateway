@@ -722,9 +722,8 @@ settings define one implicit provider with the id `default`, and nothing below a
 
 ```json
 {
-  "providers": [
-    {
-      "id": "workforce",
+  "providers": {
+    "workforce": {
       "display_name": "Company sign-in",
       "issuer": "https://<workforce-issuer>/",
       "client_id": "<client-id>",
@@ -732,8 +731,7 @@ settings define one implicit provider with the id `default`, and nothing below a
       "client_scopes": "openid,profile,email",
       "sso_session_max_seconds": 28800
     },
-    {
-      "id": "customers",
+    "customers": {
       "display_name": "Customer sign-in",
       "issuer": "https://<customer-issuer>/",
       "client_id": "<client-id>",
@@ -743,12 +741,12 @@ settings define one implicit provider with the id `default`, and nothing below a
       "sso_session_max_seconds": 28800,
       "sub_prefix": "customers:"
     }
-  ]
+  }
 }
 ```
 
-`providers` may also be an object keyed by id (`"providers": {"workforce": {...}}`), which
-drops the repeated `id`; the entries keep the file's order, and a repeated key is refused.
+Each key is the provider's id and the entries keep the file's order; a repeated key is
+refused. `providers` may instead be a list of objects that each carry an `"id"` member.
 
 The same entries can be given **as environment variables instead of a file**, one variable per
 member, `IDP_PROVIDERS_<ID>_<FIELD>` (names are case-insensitive. The field is the longest known
