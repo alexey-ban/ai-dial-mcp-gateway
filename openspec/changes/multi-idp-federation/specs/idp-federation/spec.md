@@ -24,8 +24,16 @@ existing single-provider settings MUST define one implicit provider with id `def
 - **THEN** startup fails with an error naming the conflict
 
 #### Scenario: Providers from environment variables
-- **WHEN** provider entries are given as `IDP_PROVIDERS__<id>__<FIELD>` variables, or as one `IDP_PROVIDERS` variable holding a JSON object keyed by provider id
+- **WHEN** provider entries are given as `IDP_PROVIDERS_<ID>_<FIELD>` variables, where `<FIELD>` is one of the provider entry's field names and `<ID>` is the rest, or as one `IDP_PROVIDERS` variable holding a JSON object keyed by provider id
 - **THEN** the registry holds one provider per id, validated exactly as a providers file entry is, and listed in alphabetical order of id
+
+#### Scenario: An environment variable that names no known field is refused
+- **WHEN** a variable starts with `IDP_PROVIDERS_`, is not `IDP_PROVIDERS_FILE`, and does not end in a known field name after a non-empty id
+- **THEN** startup fails naming the variable, never its value
+
+#### Scenario: The providers file may key its entries by id
+- **WHEN** the providers file holds `providers` as a JSON object keyed by provider id instead of a list
+- **THEN** each key is the entry's id, entries keep the file's order, and a repeated key is refused at startup
 
 #### Scenario: Environment entries are not mixed with another source
 - **WHEN** provider entries come from environment variables and a providers file is also configured, or the single-provider settings are also set

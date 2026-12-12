@@ -32,9 +32,10 @@ See proposal.md for motivation.
    and swap its settings per request; rejected, because shared discovery and JWKS caches
    would cross provider boundaries.
 2. **Providers file, env entries, plus legacy mapping.** `IDP_PROVIDERS_FILE` (JSON) lists
-   entries; the existing `IDP_*` variables synthesise one `default` entry. The same entries can
-   come from `IDP_PROVIDERS__<id>__<FIELD>` variables or one inline `IDP_PROVIDERS` JSON
-   object, read by a small settings source that merges the process environment over the env
+   entries, as a list or as an object keyed by id; the existing `IDP_*` variables synthesise one `default` entry. The same entries can
+   come from `IDP_PROVIDERS_<ID>_<FIELD>` variables (the field is recognised as the longest known
+   field name at the end of the variable, so ids may contain underscores and no doubled
+   separator is needed) or one inline `IDP_PROVIDERS` JSON object, read by a small settings source that merges the process environment over the env
    file. pydantic-settings' own nested parsing was rejected: it fails on the blank values
    compose passes for unset settings and ignores nested keys in the env file once the field
    is marked not to decode. All spellings feed one validation pipeline; env entries are

@@ -213,10 +213,10 @@ def _workdir_env(workdir: Path) -> str:
         for line in source.read_text(encoding="utf-8").splitlines()
         if not line.strip().startswith("IDP_")
     ]
-    # The providers are given as environment entries (IDP_PROVIDERS__<id>__<FIELD>), the
+    # The providers are given as environment entries (IDP_PROVIDERS_<ID>_<FIELD>), the
     # form a compose or Kubernetes deployment uses, so the whole core suite exercises it.
     kept.extend(
-        f'IDP_PROVIDERS__{provider_id}__{member.upper()}="{value}"'
+        f'IDP_PROVIDERS_{provider_id.upper()}_{member.upper()}="{value}"'
         for provider_id, members in providers.items()
         for member, value in members.items()
     )

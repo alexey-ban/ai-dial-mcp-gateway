@@ -63,6 +63,19 @@ def _issuer_key(issuer: str) -> tuple[str, str, int | None, str]:
     return scheme, (parts.hostname or "").lower(), port, parts.path.rstrip("/")
 
 
+class _RepeatedKeyError(ValueError):
+    """A JSON object in the providers file repeats a key."""
+
+
+def _no_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [key for key, _ in pairs]
+    for key in keys:
+        if keys.count(key) > 1:
+            message = f"the key {key!r} is repeated"
+            raise _RepeatedKeyError(message)
+    return dict(pairs)
+
+
 class ProviderConfig(BaseModel):
     """One provider's entry in the providers file."""
 
@@ -266,18 +279,32 @@ class ProviderRegistry:
     def _read_file(settings: Settings) -> list[Any]:
         path = settings.idp_providers_file or ""
         try:
-            document = json.loads(Path(path).read_text(encoding="utf-8"))
+            document = json.loads(
+                Path(path).read_text(encoding="utf-8"),
+                object_pairs_hook=_no_repeated_keys,
+            )
         except OSError as exc:
             message = f"idp_providers_file {path!r} cannot be read"
             raise ProviderConfigError(message) from exc
         except ValueError as exc:
-            message = f"idp_providers_file {path!r} is not valid JSON"
+            # A repeated key is a ValueError of ours; its text names the key, never a value.
+            detail = (
+                str(exc) if isinstance(exc, _RepeatedKeyError) else "not valid JSON"
+            )
+            message = f"idp_providers_file {path!r}: {detail}"
             raise ProviderConfigError(message) from exc
         raw = document.get("providers") if isinstance(document, dict) else None
+        if (
+            isinstance(raw, dict)
+            and raw
+            and all(isinstance(v, dict) for v in raw.values())
+        ):
+            # Keyed by id: the key is the entry's id, in the file's order.
+            return [{**members, "id": key} for key, members in raw.items()]
         if not isinstance(raw, list) or not raw:
             message = (
                 f"idp_providers_file {path!r} must be an object with a non-empty "
-                f"'providers' list"
+                f"'providers' list, or an object keyed by provider id"
             )
             raise ProviderConfigError(message)
         return raw

@@ -41,8 +41,9 @@
 
 ## 7. Environment-variable provider entries
 
-- [x] 7.1 A settings source reads `IDP_PROVIDERS__<id>__<FIELD>` and inline `IDP_PROVIDERS` (environment over env file); startup refuses mixing with the file or the legacy settings
+- [x] 7.1 A settings source reads `IDP_PROVIDERS_<ID>_<FIELD>` and inline `IDP_PROVIDERS` (environment over env file); startup refuses mixing with the file or the legacy settings
 - [x] 7.2 Registry builds from env entries through the same validation pipeline, ordered by id
 - [x] 7.3 Mocked tests (env, env file, inline JSON, conflicts, blank values) and a core-stack check that the gateway starts from env entries
 - [x] 7.4 Document in `docs/gateway-configuration.md` and `.env.example`
+- [x] 7.5 Single-underscore spelling `IDP_PROVIDERS_<ID>_<FIELD>` (field matched against the known names) replaces the doubled one; the providers file also accepts `providers` as an object keyed by id
 

@@ -312,7 +312,7 @@ def clear_idp_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def set_provider_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pid: str, issuer: str, **more: str
 ) -> None:
-    prefix = f"IDP_PROVIDERS__{pid}__"
+    prefix = f"IDP_PROVIDERS_{pid.upper()}_"
     monkeypatch.setenv(prefix + "ISSUER", issuer)
     monkeypatch.setenv(prefix + "CLIENT_ID", f"client-{pid}")
     monkeypatch.setenv(prefix + "CLIENT_SECRET_FILE", env_secret(tmp_path, pid))
@@ -370,14 +370,14 @@ def test_the_environment_wins_over_the_env_file_and_both_contribute(
         "\n".join(
             [
                 "IDP_PROVIDERS=",
-                f"IDP_PROVIDERS__a__ISSUER={ISSUER_A}",
-                "IDP_PROVIDERS__a__CLIENT_ID=from-file",
-                f"IDP_PROVIDERS__a__CLIENT_SECRET_FILE={secret_a}",
-                f"IDP_PROVIDERS__a__SSO_SESSION_MAX_SECONDS={IDP_LIFESPAN_SECONDS}",
-                f"IDP_PROVIDERS__b__ISSUER={ISSUER_B}",
-                "IDP_PROVIDERS__b__CLIENT_ID=b-client",
-                f"IDP_PROVIDERS__b__CLIENT_SECRET_FILE={secret_b}",
-                f"IDP_PROVIDERS__b__SSO_SESSION_MAX_SECONDS={IDP_LIFESPAN_SECONDS}",
+                f"IDP_PROVIDERS_A_ISSUER={ISSUER_A}",
+                "IDP_PROVIDERS_A_CLIENT_ID=from-file",
+                f"IDP_PROVIDERS_A_CLIENT_SECRET_FILE={secret_a}",
+                f"IDP_PROVIDERS_A_SSO_SESSION_MAX_SECONDS={IDP_LIFESPAN_SECONDS}",
+                f"IDP_PROVIDERS_B_ISSUER={ISSUER_B}",
+                "IDP_PROVIDERS_B_CLIENT_ID=b-client",
+                f"IDP_PROVIDERS_B_CLIENT_SECRET_FILE={secret_b}",
+                f"IDP_PROVIDERS_B_SSO_SESSION_MAX_SECONDS={IDP_LIFESPAN_SECONDS}",
             ]
         ),
         encoding="utf-8",
@@ -385,7 +385,7 @@ def test_the_environment_wins_over_the_env_file_and_both_contribute(
     for name in list(os.environ):
         if name.upper().startswith("IDP_"):
             monkeypatch.delenv(name)
-    monkeypatch.setenv("IDP_PROVIDERS__a__CLIENT_ID", "from-environment")
+    monkeypatch.setenv("IDP_PROVIDERS_A_CLIENT_ID", "from-environment")
 
     settings = Settings(
         _env_file=str(env_file),
@@ -450,7 +450,7 @@ def test_environment_entries_and_the_single_provider_settings_are_not_mixed(
 
 
 @pytest.mark.parametrize(
-    "name", ["IDP_PROVIDERS__a", "IDP_PROVIDERS__a__b__c", "IDP_PROVIDERS____x"]
+    "name", ["IDP_PROVIDERS_A", "IDP_PROVIDERS_CLIENT_ID", "IDP_PROVIDERS_A_UNKNOWN"]
 )
 def test_a_malformed_variable_name_is_refused_by_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
@@ -460,7 +460,7 @@ def test_a_malformed_variable_name_is_refused_by_name(
             monkeypatch.delenv(existing)
     monkeypatch.setenv(name, "do-not-echo-this")
 
-    with pytest.raises(Exception, match="IDP_PROVIDERS__<id>__<FIELD>") as excinfo:
+    with pytest.raises(Exception, match="IDP_PROVIDERS_<ID>_<FIELD>") as excinfo:
         Settings(
             _env_file=None,
             roles_source_path="roles",
@@ -494,11 +494,12 @@ def test_an_inline_secret_in_an_environment_entry_is_refused_by_name(
             monkeypatch.delenv(existing)
     set_provider_env(monkeypatch, tmp_path, "a", ISSUER_A, client_secret="do-not-echo")
 
-    with pytest.raises(ProviderConfigError) as excinfo:
-        ProviderRegistry.from_settings(env_settings(tmp_path, monkeypatch))
+    # `CLIENT_SECRET` is not a field name (there is no literal-secret field), so the
+    # variable is refused by name at the source, before any value is read into an entry.
+    with pytest.raises(ValueError, match="IDP_PROVIDERS_A_CLIENT_SECRET") as excinfo:
+        env_settings(tmp_path, monkeypatch)
 
     assert "do-not-echo" not in str(excinfo.value)
-    assert "client_secret" in str(excinfo.value)
 
 
 def test_a_process_inline_value_beats_a_nested_value_in_the_env_file(
@@ -507,7 +508,7 @@ def test_a_process_inline_value_beats_a_nested_value_in_the_env_file(
     secret = env_secret(tmp_path, "a")
     env_file = tmp_path / "providers.env"
     env_file.write_text(
-        f"IDP_PROVIDERS__a__ISSUER={ISSUER_B}\nIDP_PROVIDERS__a__CLIENT_ID=from-file\n",
+        f"IDP_PROVIDERS_A_ISSUER={ISSUER_B}\nIDP_PROVIDERS_A_CLIENT_ID=from-file\n",
         encoding="utf-8",
     )
     clear_idp_env(monkeypatch)
@@ -565,3 +566,54 @@ def test_a_disabled_providers_prefix_still_guards_the_subject_space(
 
     with pytest.raises(SubjectCollisionError):
         registry.subject_for("b", "corp:alice")
+
+
+def _file_settings(tmp_path: Path, text: str) -> Settings:
+    path = tmp_path / "providers.json"
+    path.write_text(text, encoding="utf-8")
+    return Settings(
+        _env_file=None,
+        idp_providers_file=str(path),
+        roles_source_path="roles",
+        gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+    )
+
+
+def test_the_providers_file_may_key_its_entries_by_id(tmp_path: Path) -> None:
+    members = {
+        pid: {
+            key: value
+            for key, value in entry(tmp_path, pid, issuer).items()
+            if key != "id"
+        }
+        for pid, issuer in (("zeta", ISSUER_A), ("alpha", ISSUER_B))
+    }
+    settings = _file_settings(tmp_path, json.dumps({"providers": members}))
+
+    registry = ProviderRegistry.from_settings(settings)
+
+    assert registry.ids == ("zeta", "alpha")  # the file's order, not alphabetical
+
+
+def test_a_repeated_key_in_the_providers_file_is_refused(tmp_path: Path) -> None:
+    text = '{"providers": {"a": {"issuer": "x"}, "a": {"issuer": "y"}}}'
+
+    with pytest.raises(ProviderConfigError, match="repeated"):
+        ProviderRegistry.from_settings(_file_settings(tmp_path, text))
+
+
+def test_an_id_with_underscores_is_split_from_its_field_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_idp_env(monkeypatch)
+    set_provider_env(monkeypatch, tmp_path, "my_corp", ISSUER_A)
+    monkeypatch.setenv("IDP_PROVIDERS_FILE", "")
+
+    settings = Settings(
+        _env_file=None,
+        roles_source_path="roles",
+        gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+    )
+
+    assert list(settings.idp_providers) == ["my_corp"]
+    assert ProviderRegistry.from_settings(settings).ids == ("my_corp",)

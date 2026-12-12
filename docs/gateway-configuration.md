@@ -747,20 +747,24 @@ settings define one implicit provider with the id `default`, and nothing below a
 }
 ```
 
+`providers` may also be an object keyed by id (`"providers": {"workforce": {...}}`), which
+drops the repeated `id`; the entries keep the file's order, and a repeated key is refused.
+
 The same entries can be given **as environment variables instead of a file**, one variable per
-member, `IDP_PROVIDERS__<id>__<FIELD>` (the id and field names are case-insensitive; the id is
-lowercase in the registry), or as one inline JSON object keyed by id:
+member, `IDP_PROVIDERS_<ID>_<FIELD>` (names are case-insensitive. The field is the longest known
+field name at the end of the variable and the id is what lies between `IDP_PROVIDERS_` and it,
+so an id may contain underscores; an id with a hyphen needs the file or the inline form), or as one inline JSON object keyed by id:
 
 ```
-IDP_PROVIDERS__workforce__ISSUER=https://<workforce-issuer>/
-IDP_PROVIDERS__workforce__CLIENT_ID=<client-id>
-IDP_PROVIDERS__workforce__CLIENT_SECRET_FILE=/run/secrets/<workforce-secret>
-IDP_PROVIDERS__workforce__SSO_SESSION_MAX_SECONDS=28800
-IDP_PROVIDERS__workforce__DISPLAY_NAME=Company sign-in
-IDP_PROVIDERS__customers__ISSUER=https://<customer-issuer>/
-IDP_PROVIDERS__customers__CLIENT_ID=<client-id>
-IDP_PROVIDERS__customers__CLIENT_SECRET_FILE=/run/secrets/<customer-secret>
-IDP_PROVIDERS__customers__SSO_SESSION_MAX_SECONDS=28800
+IDP_PROVIDERS_WORKFORCE_ISSUER=https://<workforce-issuer>/
+IDP_PROVIDERS_WORKFORCE_CLIENT_ID=<client-id>
+IDP_PROVIDERS_WORKFORCE_CLIENT_SECRET_FILE=/run/secrets/<workforce-secret>
+IDP_PROVIDERS_WORKFORCE_SSO_SESSION_MAX_SECONDS=28800
+IDP_PROVIDERS_WORKFORCE_DISPLAY_NAME=Company sign-in
+IDP_PROVIDERS_CUSTOMERS_ISSUER=https://<customer-issuer>/
+IDP_PROVIDERS_CUSTOMERS_CLIENT_ID=<client-id>
+IDP_PROVIDERS_CUSTOMERS_CLIENT_SECRET_FILE=/run/secrets/<customer-secret>
+IDP_PROVIDERS_CUSTOMERS_SSO_SESSION_MAX_SECONDS=28800
 ```
 
 ```

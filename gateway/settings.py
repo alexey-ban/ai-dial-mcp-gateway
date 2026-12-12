@@ -355,7 +355,7 @@ class KeysetEntryModel(BaseModel):
 class _ProviderEntriesSource(PydanticBaseSettingsSource):
     """Reads the identity-provider entries given as environment variables.
 
-    Two spellings, both optional and mergeable per id: `IDP_PROVIDERS__<id>__<FIELD>`
+    Two spellings, both optional and mergeable per id: `IDP_PROVIDERS_<ID>_<FIELD>`
     (one variable per member) and one `IDP_PROVIDERS` variable holding a JSON object keyed by
     provider id. The process environment wins over the env file, as it does for every other
     setting. This is its own source rather than the library's nested-delimiter parsing
@@ -402,16 +402,35 @@ class _ProviderEntriesSource(PydanticBaseSettingsSource):
                     raise ValueError(message)
                 seen.add(key)
                 entries.setdefault(key, {}).update(members)
+        # Imported here: `gateway.providers` imports this module.
+        from gateway.providers import ProviderConfig  # noqa: PLC0415
+
+        fields = sorted(
+            (name for name in ProviderConfig.model_fields if name != "id"),
+            key=len,
+            reverse=True,
+        )
         for name, value in variables.items():
-            if not name.startswith("idp_providers__"):
+            if not name.startswith("idp_providers_") or name == "idp_providers_file":
                 continue
-            parts = name.split("__")
-            if len(parts) != 3 or not parts[1] or not parts[2]:  # noqa: PLR2004 - prefix, id, member
+            rest = name[len("idp_providers_") :]
+            # The member is the longest known field name at the end, so an id may hold
+            # underscores and the field name needs no doubled separator.
+            member = next(
+                (
+                    f
+                    for f in fields
+                    if rest.endswith(f"_{f}") and len(rest) > len(f) + 1
+                ),
+                None,
+            )
+            if member is None:
                 message = (
-                    f"{name.upper()} is not of the form IDP_PROVIDERS__<id>__<FIELD>"
+                    f"{name.upper()} is not of the form IDP_PROVIDERS_<ID>_<FIELD> "
+                    f"with a known field name"
                 )
                 raise ValueError(message)
-            entries.setdefault(parts[1], {})[parts[2]] = value
+            entries.setdefault(rest[: -len(member) - 1], {})[member] = value
 
     def __call__(self) -> dict[str, Any]:
         entries: dict[str, dict[str, Any]] = {}
