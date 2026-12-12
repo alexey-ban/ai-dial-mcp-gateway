@@ -210,7 +210,9 @@ class RegistrationStore:
             # The path is for the operator's log only: the message below is answered to
             # an unauthenticated client, which has no business learning where the
             # gateway keeps its store.
-            _LOGGER.error("the registration store at %s could not be written", self._path)
+            _LOGGER.exception(
+                "the registration store at %s could not be written", self._path
+            )
             message = (
                 "the registration could not be saved by the gateway; no registration "
                 "was created. An administrator should check that the gateway's store "

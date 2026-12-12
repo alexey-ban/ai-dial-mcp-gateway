@@ -425,7 +425,9 @@ def test_an_out_of_origin_discovered_endpoint_is_refused_whole(
         assert "origin that is neither" in response.text
         # The steered-to origin was never contacted — an attempted call would fail this
         # test as an unintercepted request before the assertion below could even run.
-        assert not [u for u in urls_of(router) if urlparse(u).hostname == "evil.example"]
+        assert not [
+            u for u in urls_of(router) if urlparse(u).hostname == "evil.example"
+        ]
 
 
 def test_an_unreachable_provider_fails_the_leg_closed_with_no_fallback(
