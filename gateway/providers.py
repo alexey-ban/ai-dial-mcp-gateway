@@ -297,6 +297,10 @@ class ProviderRegistry:
     def config(self, provider_id: str) -> ProviderConfig | None:
         return self._configs.get(provider_id)
 
+    def settings_for(self, provider_id: str) -> Settings:
+        """The settings view a provider's tokens are minted under (its own roles path)."""
+        return self.require(provider_id).settings
+
     def require(self, provider_id: str) -> IdentityProviderClient:
         """The provider's client, for an id the caller took from the registry itself."""
         return self._clients[provider_id]

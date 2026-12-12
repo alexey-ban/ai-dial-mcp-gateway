@@ -280,6 +280,11 @@ class IdentityProviderClient:
         self._failed_at = 0.0
 
     @property
+    def settings(self) -> Settings:
+        """The settings view this client reads: its own provider's identity-provider values."""
+        return self._settings
+
+    @property
     def issuer(self) -> str:
         return self._settings.idp_issuer
 

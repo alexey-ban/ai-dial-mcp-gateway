@@ -446,7 +446,10 @@ def issue_code_for_flow(runtime: Runtime, flow: FlowRecord) -> str:
     signed-but-unencrypted JWT whose payload anyone holding the code string can read, so
     carrying mintable credential material there would hand it to the client.
     """
-    claims = copied_claims(flow.identity_claims or {}, runtime.settings)
+    claims = copied_claims(
+        flow.identity_claims or {},
+        runtime.providers.settings_for(flow.provider_id or ""),
+    )
     code_id = new_token_id()
     if flow.identity_refresh_token is not None:
         runtime.pending_custody.put(code_id, flow.identity_refresh_token)

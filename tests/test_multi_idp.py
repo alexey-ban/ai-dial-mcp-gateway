@@ -106,7 +106,10 @@ def token_from(idp: Idp, pid: str, **overrides: Any) -> str:
 
 @contextmanager
 def two_provider_gateway(
-    private_key_pem: str, tmp_path: Path, **per_provider: dict[str, object]
+    private_key_pem: str,
+    tmp_path: Path,
+    approved: tuple[str, ...] = (SUBJECT,),
+    **per_provider: dict[str, object],
 ) -> Iterator[tuple[TestClient, respx.MockRouter, dict[str, Idp]]]:
     idps = {"a": Idp(), "b": Idp()}
     settings = multi_settings(tmp_path, **per_provider)
@@ -132,9 +135,10 @@ def two_provider_gateway(
             )
         )
         with make_client(settings, private_key_pem) as client:
-            runtime_of(client).approved_clients.approve(
-                SUBJECT, PRE_REGISTERED_CLIENT_ID
-            )
+            for subject in approved:
+                runtime_of(client).approved_clients.approve(
+                    subject, PRE_REGISTERED_CLIENT_ID
+                )
             yield client, router, idps
 
 
@@ -410,11 +414,9 @@ def test_the_subject_is_copied_bare_by_default(
 def test_an_opt_in_prefix_applies_at_sign_in_and_at_refresh(
     private_key_pem: str, tmp_path: Path
 ) -> None:
-    with two_provider_gateway(private_key_pem, tmp_path, b={"sub_prefix": "b:"}) as (
-        client,
-        _,
-        _,
-    ):
+    with two_provider_gateway(
+        private_key_pem, tmp_path, approved=(f"b:{SUBJECT}",), b={"sub_prefix": "b:"}
+    ) as (client, _, _):
         tokens = sign_in_through(client, "b")
         refreshed = client.post(
             "/dial/token",
@@ -435,14 +437,12 @@ def test_the_same_person_through_two_providers_is_two_subjects_when_prefixed(
     private_key_pem: str, tmp_path: Path
 ) -> None:
     with two_provider_gateway(
-        private_key_pem, tmp_path, a={"sub_prefix": "a:"}, b={"sub_prefix": "b:"}
+        private_key_pem,
+        tmp_path,
+        approved=(f"a:{SUBJECT}", f"b:{SUBJECT}"),
+        a={"sub_prefix": "a:"},
+        b={"sub_prefix": "b:"},
     ) as (client, _, _):
-        runtime_of(client).approved_clients.approve(
-            f"a:{SUBJECT}", PRE_REGISTERED_CLIENT_ID
-        )
-        runtime_of(client).approved_clients.approve(
-            f"b:{SUBJECT}", PRE_REGISTERED_CLIENT_ID
-        )
         via_a = sign_in_through(client, "a")
         via_b = sign_in_through(client, "b")
 
@@ -450,6 +450,79 @@ def test_the_same_person_through_two_providers_is_two_subjects_when_prefixed(
         claims_of(via_a["access_token"])["sub"]
         != claims_of(via_b["access_token"])["sub"]
     )
+
+
+def callback_for(client: TestClient, pid: str) -> httpx.Response:
+    location = authorize(client, idp=pid).headers["location"]
+    response: httpx.Response = client.get(
+        "/dial/callback/idp", params={"state": flow_id_of(location), "code": "c"}
+    )
+    return response
+
+
+def test_an_approval_is_keyed_on_the_subject_the_gateway_mints(
+    private_key_pem: str, tmp_path: Path
+) -> None:
+    """Core sees `b:<sub>` and `<sub>` as two users, so an approval recorded for the bare
+    `<sub>` (another provider's user, or a gateway-only one) must not pass the consent
+    checkpoint for the prefixed identity."""
+    with two_provider_gateway(
+        private_key_pem, tmp_path, approved=(SUBJECT,), b={"sub_prefix": "b:"}
+    ) as (client, _, _):
+        response = callback_for(client, "b")
+
+    assert response.status_code == HTTPStatus.OK
+    assert "/dial/consent" in response.text
+
+
+def test_an_approval_for_the_minted_subject_passes_the_checkpoint(
+    private_key_pem: str, tmp_path: Path
+) -> None:
+    with two_provider_gateway(
+        private_key_pem, tmp_path, approved=(f"b:{SUBJECT}",), b={"sub_prefix": "b:"}
+    ) as (client, _, _):
+        response = callback_for(client, "b")
+
+    assert response.status_code == HTTPStatus.FOUND
+    assert response.headers["location"].startswith(LOOPBACK_REDIRECT_URI)
+
+
+def test_each_provider_reads_roles_at_its_own_path(
+    private_key_pem: str, tmp_path: Path
+) -> None:
+    """Provider A's roles live at `entitlements`; the deployment-wide path (`roles`) holds
+    a different, broader set in the same token. The minted token carries A's own path."""
+    with two_provider_gateway(
+        private_key_pem, tmp_path, a={"roles_source_path": "entitlements"}
+    ) as (client, router, idps):
+        router.post(endpoints("a")["token_endpoint"]).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "access_token": token_from(
+                        idps["a"],
+                        "a",
+                        roles=["admin"],
+                        entitlements=["viewer"],
+                    ),
+                    "refresh_token": PROVIDER_REFRESH_TOKEN,
+                    "token_type": "Bearer",
+                },
+            )
+        )
+        tokens = sign_in_through(client, "a")
+        refreshed = client.post(
+            "/dial/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": tokens["refresh_token"],
+                "client_id": PRE_REGISTERED_CLIENT_ID,
+                "resource": RESOURCE,
+            },
+        ).json()
+
+    assert claims_of(tokens["access_token"])["roles"] == ["viewer"]
+    assert claims_of(refreshed["access_token"])["roles"] == ["viewer"]
 
 
 def test_origin_is_the_gateways_own() -> None:

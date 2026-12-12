@@ -346,7 +346,7 @@ def _attribution_gate(
     such a flow falls to the decision page — the fail-safe direction, since each such flow
     is a first attribution by construction.
     """
-    subject = _subject_of(record)
+    subject = _minted_subject(runtime, record)
     if runtime.approved_clients.is_approved(subject, record.client_id):
         return None
 
@@ -361,16 +361,21 @@ def _attribution_gate(
     return html_page(decision_page(record))
 
 
-def _subject_of(record: FlowRecord) -> str:
-    """The flow's provider-verified subject, or an empty string when the leg asserted none.
+def _minted_subject(runtime: Runtime, record: FlowRecord) -> str:
+    """The subject the flow's tokens will carry, or an empty string when the leg asserted none.
 
-    The registry's key is `(subject, client_id)`; a flow whose claim snapshot carries no
-    `sub` is one the identity leg did not complete as a user, and an empty subject can never
-    match an approved pair — so it re-prompts rather than skipping, the fail-safe direction.
+    The registry's key is `(subject, client_id)`, and the subject is the one the gateway mints
+    (the provider's `sub`, prefixed where its provider opts in), because that is the user Core
+    sees: keying on the provider's raw `sub` would let an approval given as one provider's
+    user pass the checkpoint for another provider's user who happens to share it. A flow
+    whose claim snapshot carries no `sub` is one the identity leg did not complete as a user,
+    and an empty subject can never match an approved pair, so it re-prompts rather than
+    skipping, the fail-safe direction.
     """
-    claims = record.identity_claims or {}
-    subject = claims.get("sub")
-    return subject if isinstance(subject, str) else ""
+    subject = (record.identity_claims or {}).get("sub")
+    if not isinstance(subject, str) or not subject:
+        return ""
+    return runtime.providers.subject_for(record.provider_id or "", subject)
 
 
 def _core_read_refusal(
@@ -536,7 +541,7 @@ def _approve(runtime: Runtime, record: FlowRecord) -> Response:
     """
     # Approve: record the attribution keyed to the flow's own verified subject, then
     # continue to the stage the decision point deferred.
-    runtime.approved_clients.approve(_subject_of(record), record.client_id)
+    runtime.approved_clients.approve(_minted_subject(runtime, record), record.client_id)
     runtime.audit.attribution_approved(record)
 
     continuation = record.upstream_authorization_url

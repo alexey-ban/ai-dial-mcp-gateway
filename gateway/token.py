@@ -570,7 +570,9 @@ async def _refresh_grant(runtime: Runtime, parameters: dict[str, str]) -> Respon
     # The copy and the roles overlay run on the fresh claims, through the same functions
     # issuance uses; an absent roles path refuses here exactly as it does at issuance.
     try:
-        fresh_snapshot = copied_claims(fresh_claims, settings)
+        fresh_snapshot = copied_claims(
+            fresh_claims, runtime.providers.settings_for(validated.provider_id)
+        )
     except IssuanceError as exc:
         raise _claims_read_refusal() from exc
     # The token's subject is the one the sign-in minted (the provider's `sub`, prefixed where
