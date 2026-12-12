@@ -1,0 +1,41 @@
+## 1. Provider registry and configuration
+
+- [x] 1.1 Add `ProviderConfig` and `ProviderRegistry`; build the `default` provider from the legacy `IDP_*` settings
+- [x] 1.2 Load `IDP_PROVIDERS_FILE` (YAML or JSON) with validation: unique ids and issuers, file-reference secrets only, both spellings refused
+- [x] 1.3 Per-provider settings: scopes, PKCE toggle, roles claim path, display name, optional `sub_prefix`
+- [x] 1.4 Mocked tests for config validation and the legacy mapping
+
+## 2. Authlib client swap
+
+- [ ] 2.1 Add Authlib to `pyproject.toml`/`uv.lock`; run `make audit`; confirm `authlib.jose` is avoided
+- [ ] 2.2 Parameterise `IdentityProviderClient` by `ProviderConfig`; move authorization request, code exchange and refresh to Authlib; keep `pyjwt` verification
+- [ ] 2.3 Existing `tests/test_idp.py`, `tests/test_federation.py` pass unchanged
+
+## 3. Provider binding
+
+- [ ] 3.1 Record the provider id on the flow record and in the gateway code bindings
+- [ ] 3.2 Seal the provider id in the refresh custody envelope; missing id resolves to `default`; unknown id refuses refresh
+- [ ] 3.3 Callback and refresh resolve the client from the bound id; verify `iss`/JWKS only against it
+- [ ] 3.4 Apply optional `sub_prefix` at mint and refresh
+- [ ] 3.5 Add the provider id to audit records
+- [ ] 3.6 Mocked tests: mix-up rejection, refresh binding, removed provider, bare and prefixed `sub`
+
+## 4. Selection and chooser
+
+- [ ] 4.1 `/authorize` accepts opaque `idp`; unknown or disabled id refused with no fallback
+- [ ] 4.2 Chooser page: server-rendered, no JS, display names only, nothing reflected, `frame-ancestors 'none'` and strict CSP
+- [ ] 4.3 Single-provider path unchanged (no chooser)
+- [ ] 4.4 Mocked tests for hint, chooser content, headers and reflection
+
+## 5. Core stack tests
+
+- [ ] 5.1 Add a second throwaway Keycloak realm with fake-credential markers; passes `scripts/check_publication_leaks.py`
+- [ ] 5.2 `@pytest.mark.core` end-to-end sign-in through each provider; Core accepts both gateway tokens as distinct users
+- [ ] 5.3 Confirm against Core how per-user state is keyed by `sub`; record the result in the design
+
+## 6. Docs and checks
+
+- [ ] 6.1 Update `docs/threat-model.md` (per-provider trust isolation, mix-up, chooser, sub collision)
+- [ ] 6.2 Document the providers file in `docs/gateway-configuration.md` and `.env.example`
+- [ ] 6.3 Tick P4 in `docs/production-roadmap.md`
+- [ ] 6.4 `make all`, `uv run mypy`, `uv run bandit -r gateway`, `gitleaks detect`, leak check
