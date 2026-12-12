@@ -3,10 +3,19 @@
 # (`dial-mcp-gateway-test_default`) cannot collide with a real DIAL instance. Everything
 # here is test-only: plain http, dummy values, nothing a deployment should copy.
 #
-# The gateway itself is not part of this stack: it runs from source, so the tests exercise
-# the working tree. Core reaches the gateway's JWKS through `host.docker.internal`.
+# The `workspace` service is the development container (see `.devcontainer/`) and the CI
+# runner: the gateway runs from the working tree inside it, behind the repository's own
+# router, which shares its network namespace as the real pod does. Core fetches the
+# gateway's keys from the `workspace` service by name. Published ports bind loopback unless
+# `CORE_BIND` says otherwise.
 
 name: dial-mcp-gateway-test
+
+# The Keycloak administrator credential of this throwaway stack. The stack starts before any
+# script can generate a value, so it is a fixed test value shared by Keycloak and the
+# workspace, whose bootstrap writes it to the gitignored `.env` for the provisioning script.
+# FAKE TEST CREDENTIAL - not a real secret
+x-keycloak-admin-password: &keycloak_admin_password TEST-ONLY-not-a-real-admin-password  # gitleaks:allow
 
 services:
   redis:
@@ -28,12 +37,13 @@ services:
       KC_HOSTNAME: http://keycloak:8900
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "false"
       KC_HEALTH_ENABLED: "true"
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change-me}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: *keycloak_admin_password
     ports:
-      - "${CORE_BIND:-0.0.0.0}:8900:8900"
+      - "${CORE_BIND:-127.0.0.1}:8900:8900"
     volumes:
       - ./realm-dial.json:/opt/keycloak/data/import/realm-dial.json:ro
+      - ./realm-upstream.json:/opt/keycloak/data/import/realm-upstream.json:ro
     networks:
       default:
         aliases: [keycloak]
@@ -48,39 +58,45 @@ services:
 
   # A keyless MCP upstream for the application resource the tests register.
   mcp-fixture:
-    image: node:22-alpine
-    command:
-      - node
-      - -e
-      - |
-        const http = require("http");
-        http.createServer((req, res) => {
-          let body = "";
-          req.on("data", (c) => { body += c; });
-          req.on("end", () => {
-            let p = {};
-            try { p = JSON.parse(body || "{}"); } catch (e) { p = {}; }
-            let result = {};
-            if (p.method === "initialize") {
-              result = { protocolVersion: "2025-06-18", capabilities: { tools: {} },
-                serverInfo: { name: "mcp-fixture", version: "0.1.0" } };
-            } else if (p.method === "tools/list") {
-              result = { tools: [{ name: "echo", description: "Echo a value back",
-                inputSchema: { type: "object" } }] };
-            }
-            res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ jsonrpc: "2.0", id: p.id ?? null, result }));
-          });
-        }).listen(9000, "0.0.0.0");
+    image: python:${PYTHON_VERSION:-3.12.16}-slim
+    command: ["python", "/app/keyless_mcp_server.py"]
+    volumes:
+      - ./fixtures/keyless-mcp:/app:ro
     healthcheck:
+      # One shell line: Podman re-splits a multi-line `python -c` argument on whitespace,
+      # which leaves the interpreter with only `import` to run.
       test:
-        - CMD
-        - node
-        - -e
-        - require("http").request({host:"127.0.0.1",port:9000,path:"/mcp",method:"POST"},(r)=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1)).end("{}")
+        - CMD-SHELL
+        - >-
+          python -c 'import sys, urllib.request as u;
+          r = u.urlopen(u.Request("http://127.0.0.1:9000/mcp", data=b"{}", method="POST"), timeout=2);
+          sys.exit(0 if r.status == 200 else 1)'
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # An OAuth-protected MCP upstream. It answers 401 with resource metadata naming the
+  # `upstream` realm (the realm Core registers a client at), verifies the bearer token's
+  # signature, issuer and expiry against that realm's keys, and serves `initialize` and
+  # `tools/list`. It reaches Keycloak by the same `keycloak` name Core does.
+  mcp-oauth-fixture:
+    image: python:${PYTHON_VERSION:-3.12.16}-slim
+    command: ["python", "/app/oauth_mcp_server.py"]
+    depends_on:
+      keycloak: {condition: service_healthy}
+    volumes:
+      - ./fixtures/oauth-mcp:/app:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c 'import sys, urllib.request as u;
+          r = u.urlopen("http://127.0.0.1:9100/.well-known/oauth-protected-resource/mcp", timeout=2);
+          sys.exit(0 if r.status == 200 else 1)'
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
 
   core:
     image: epam/ai-dial-core:${CORE_VERSION:-0.51.2}
@@ -88,13 +104,17 @@ services:
       redis: {condition: service_healthy}
       keycloak: {condition: service_healthy}
       mcp-fixture: {condition: service_healthy}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      mcp-oauth-fixture: {condition: service_healthy}
     ports:
-      - "${CORE_BIND:-0.0.0.0}:${CORE_PORT:-8181}:8080"
+      - "${CORE_BIND:-127.0.0.1}:${CORE_PORT:-8181}:8080"
     volumes:
       - ./core/aidial.config.json:/opt/config/aidial.config.json:ro
+      # Core's log, also written to a file: the image's entrypoint hands `/app/log` to Core's
+      # user, and the workspace mounts the same volume read-only to read it.
+      - ./core/logback.xml:/opt/config/logback.xml:ro
+      - core-logs:/app/log
     environment:
+      JAVA_OPTS: -Dlogback.configurationFile=/opt/config/logback.xml
       aidial.config.files: '["/opt/config/aidial.config.json"]'
       # Core encrypts the credentials it stores for toolsets with a secret and a salt and
       # refuses to start without them. Throwaway values for this test stack only.
@@ -109,9 +129,9 @@ services:
       aidial.identityProviders.keycloak.issuerPattern: '^http://keycloak:8900/realms/dial$$'
       aidial.identityProviders.keycloak.rolePath: roles
       aidial.identityProviders.keycloak.costObjectPath: project
-      # The gateway, running from source on the host (or in the devcontainer, reached
-      # through the host-gateway alias): Core fetches its JWKS to validate its tokens.
-      aidial.identityProviders.dial-mcp-proxy.jwksUrl: http://host.docker.internal:8091/dial/jwks.json
+      # The gateway: Core fetches its JWKS, by service name on this network, to validate
+      # the tokens it mints.
+      aidial.identityProviders.dial-mcp-proxy.jwksUrl: http://workspace:8091/dial/jwks.json
       aidial.identityProviders.dial-mcp-proxy.issuerPattern: '^http://localhost:8090$$'
       aidial.identityProviders.dial-mcp-proxy.rolePath: roles
       aidial.identityProviders.dial-mcp-proxy.costObjectPath: project
@@ -122,3 +142,47 @@ services:
       aidial.toolsets.security.allowedRedirectUris: '["http://localhost:8090/dial/callback/upstream","http://localhost:3000/auth/toolset-signin","http://localhost:3001/toolset-signin"]'
     # No container health probe: the image ships no probe tool, so `scripts/core.sh up`
     # waits on `GET /health` through the published port instead.
+
+  # The development container and CI runner. It mounts the working tree, runs the gateway
+  # from source on port 8091, and runs the tests; the editor attaches to it. The router below
+  # shares its network namespace, so its published port is declared here. Everything it needs
+  # is up before it starts. Core fetches the gateway's keys from this service by name, which
+  # is why the gateway binds every interface of the container.
+  workspace:
+    build:
+      context: ../../.devcontainer
+      dockerfile: Dockerfile
+      target: test
+    image: dial-mcp-gateway-workspace:test
+    init: true
+    command: ["sleep", "infinity"]
+    working_dir: /workspaces/ai-dial-mcp-gateway
+    environment:
+      KEYCLOAK_ADMIN_PASSWORD: *keycloak_admin_password
+    volumes:
+      - ../..:/workspaces/ai-dial-mcp-gateway
+      # Core's log file, to read from here without a container engine.
+      - core-logs:/var/log/core:ro
+    ports:
+      - "${CORE_BIND:-127.0.0.1}:8090:8090"
+    depends_on:
+      redis: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      mcp-fixture: {condition: service_healthy}
+      mcp-oauth-fixture: {condition: service_healthy}
+      core: {condition: service_started}
+
+  # The repository's own router, unmodified, in the workspace's network namespace as in the
+  # real deployment: it dials the gateway at `127.0.0.1:8091` and reaches Core by service
+  # name. No health probe: it proxies to a gateway that does not run until the tests (or a
+  # developer) start it.
+  router:
+    image: nginx:1.27-alpine
+    network_mode: "service:workspace"
+    depends_on:
+      core: {condition: service_started}
+    volumes:
+      - ../../router/nginx.conf:/etc/nginx/nginx.conf:ro
+
+volumes:
+  core-logs:

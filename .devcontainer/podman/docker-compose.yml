@@ -1,0 +1,8 @@
+# Rootless Podman only. Podman maps the host user to root inside a container, so the
+# `node` user could not write the host-owned checkout (`.env`). `keep-id` maps the host
+# user to the same uid in the workspace container. It is set on this one service: the
+# router shares the workspace's network namespace and the other services own files in
+# their images, and both break under a user namespace applied to every container.
+services:
+  workspace:
+    userns_mode: keep-id

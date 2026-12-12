@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Core's own logging configuration with one addition: the console JSON log is also written
+  to a file on a volume the workspace mounts read-only, so the log can be read from inside
+  the development container, which has no container engine. Everything else matches the
+  image's default configuration. Test stack only; the file is recreated at each start.
+-->
+<configuration>
+    <property name="AIDIAL_LOG_LEVEL" value="${AIDIAL_LOG_LEVEL:-INFO}"/>
+
+    <appender name="CONSOLE_JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+            <layout class="com.epam.aidial.core.server.log.layout.AutoEnrichedOtelJsonLayout"/>
+        </encoder>
+    </appender>
+
+    <appender name="FILE_JSON" class="ch.qos.logback.core.FileAppender">
+        <file>/app/log/core.log</file>
+        <append>false</append>
+        <immediateFlush>true</immediateFlush>
+        <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+            <layout class="com.epam.aidial.core.server.log.layout.AutoEnrichedOtelJsonLayout"/>
+        </encoder>
+    </appender>
+
+    <appender name="OTEL" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender"/>
+
+    <logger name="io.vertx" level="WARN"/>
+    <logger name="io.vertx.tracing" level="DEBUG"/>
+    <logger name="io.opentelemetry" level="DEBUG"/>
+    <logger name="org.redisson" level="WARN"/>
+    <logger name="org.redisson.connection" level="INFO"/>
+
+    <root level="${AIDIAL_LOG_LEVEL}">
+        <appender-ref ref="CONSOLE_JSON"/>
+        <appender-ref ref="FILE_JSON"/>
+        <appender-ref ref="OTEL"/>
+    </root>
+</configuration>

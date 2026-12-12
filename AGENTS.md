@@ -60,8 +60,11 @@ review". That history belongs in commit messages and git.
 - Behavior that depends on real DIAL Core or Keycloak (token exchange, the toolset
   credential flow, federation) belongs in `tests/core/` with `@pytest.mark.core`. Mocked
   tests stay for pure logic.
-- CI runs the core tests and the compose-boot check (the stack comes up and every
-  service passes its health probe). Agents do not run these locally; they need Docker.
+- CI runs the core tests in the same compose stack as the devcontainer (through
+  `.devcontainer/ci/devcontainer.json`) and the compose-boot check (the stack comes up and
+  every service passes its health probe). In the devcontainer, `scripts/core.sh up` then
+  `CORE_URL=http://core:8080 pytest -m core` runs the core tests; the compose-boot check
+  needs Docker on the host and is left to CI.
 
 ### Reviews
 
@@ -108,10 +111,10 @@ Details: `docs/local-environment.md`, "Devcontainer".
 
 - The Python virtualenv is `/opt/dev-home/venv`, outside the workspace, already on
   `PATH`. `uv sync --frozen` never rewrites `uv.lock`.
-- The container has no Docker daemon, socket or CLI. Anything that needs Docker (the
-  compose-boot check, a Core test stack) runs on the host or in CI.
-- `host.docker.internal` and `keycloak` resolve to the host, so a stack started there is
-  reachable under the same names inside the container.
+- The container has no Docker daemon, socket or CLI. It is the `workspace` service of the
+  Core test stack (`tests/core/docker-compose.yml`): the editor starts the stack with the
+  container, and `core`, `keycloak` and `workspace` resolve on the stack's network. The
+  compose-boot check needs a daemon and runs in CI.
 - `~/.agents` is mounted read-only; `~/.claude` and `~/.claude.json` are read-write. The
   container is not a sandbox against the host, so keep permission prompts on.
 - Turn the editor's git credential forwarding off (`dev.containers.copyGitConfig`,

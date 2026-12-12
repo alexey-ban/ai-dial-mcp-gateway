@@ -1,6 +1,11 @@
-# Development container: the Python toolchain, the repo's static-gate tools and the
-# Claude Code / OpenSpec CLIs. It carries no credential and no project configuration;
-# local values come from the gitignored `.env`.
+# Development container, in two targets built from one base so a bump is made once:
+#
+#   test  what running the tests needs: Python, uv, git, make and openssl. CI builds it.
+#   dev   test plus the developer tools: Node (Claude Code and OpenSpec are npm packages),
+#         Claude Code, OpenSpec, Trivy, Gitleaks and gh.
+#
+# The image carries no credential and no project configuration; local values come from the
+# gitignored `.env`.
 #
 # Every version is declared once, here, so a rebuild is reproducible and a bump is a
 # one-line, reviewable change.
@@ -13,26 +18,48 @@ ARG UV_VERSION=0.13.14
 ARG CLAUDE_CODE_VERSION=2.1.341
 ARG OPENSPEC_VERSION=2.3.0
 
-# Node is copied from the official image, so the toolchain needs no Node package repo.
+# Node is copied from the official image, so the toolchain needs no Node package repo. Only
+# the `dev` target uses it.
 FROM node:${NODE_VERSION}-slim AS node
 
 # Trivy runs directly for the filesystem and config scan gates. The container mounts no
-# Docker socket and has no Docker CLI: anything that needs a daemon (the Core test stack,
-# the compose-boot gate) runs on the host.
+# Docker socket and has no Docker CLI: the editor (or CI) starts the test stack with the
+# host's engine, and anything else that needs a daemon (the compose-boot gate) runs there.
 FROM aquasec/trivy:${TRIVY_VERSION} AS trivy
 
-FROM python:${PYTHON_VERSION}-slim
+FROM python:${PYTHON_VERSION}-slim AS test
 
-ARG GH_VERSION
-ARG GITLEAKS_VERSION
 ARG UV_VERSION
-ARG CLAUDE_CODE_VERSION
-ARG OPENSPEC_VERSION
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git jq make gnupg unzip sudo less libatomic1 \
+    ca-certificates curl git jq make openssl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir "uv==${UV_VERSION}"
+
+RUN useradd -m -d /opt/dev-home -s /bin/bash -u 1000 node
+
+# The virtualenv lives in the home volume, outside the workspace: the checkout is shared
+# with the host, and a virtualenv built for this OS must not overwrite the host's own.
+ENV UV_PROJECT_ENVIRONMENT=/opt/dev-home/venv
+ENV PATH="/opt/dev-home/venv/bin:${PATH}"
+
+USER node
+WORKDIR /workspaces
+
+FROM test AS dev
+
+ARG GH_VERSION
+ARG GITLEAKS_VERSION
+ARG CLAUDE_CODE_VERSION
+ARG OPENSPEC_VERSION
+
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gnupg unzip sudo less libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
@@ -70,15 +97,6 @@ RUN set -eu; \
     tar -xz -C /usr/local/bin -f "${asset}" gitleaks; \
     rm -f "${asset}" checksums.txt
 
-RUN pip install --no-cache-dir "uv==${UV_VERSION}"
-
-RUN useradd -m -d /opt/dev-home -s /bin/bash -u 1000 node \
-    && echo "node ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/node
-
-# The virtualenv lives in the home volume, outside the workspace: the checkout is shared
-# with the host, and a virtualenv built for this OS must not overwrite the host's own.
-ENV UV_PROJECT_ENVIRONMENT=/opt/dev-home/venv
-ENV PATH="/opt/dev-home/venv/bin:${PATH}"
+RUN echo "node ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/node
 
 USER node
-WORKDIR /workspaces

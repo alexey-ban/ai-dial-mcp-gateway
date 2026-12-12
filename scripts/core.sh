@@ -1,50 +1,27 @@
 #!/usr/bin/env bash
-# Start or stop the throwaway DIAL Core, Redis and Keycloak defined in
+# Bootstrap, and remove, the throwaway DIAL Core test stack defined in
 # tests/core/docker-compose.yml.
 #
-#   scripts/core.sh up     start the stack, wait for health, provision the gateway's client
-#   scripts/core.sh down   remove its containers, networks and volumes
+# The stack's containers are started by the editor's devcontainer (the `workspace` service
+# is the container you work in) or by CI; this script never starts one.
+#
+#   scripts/core.sh up     bootstrap a running stack, from inside the workspace: wait for
+#                          Core and Keycloak, seed the gitignored .env, provision the
+#                          gateway's Keycloak client. Safe to repeat; needs no container engine.
+#   scripts/core.sh down   on the host: remove the stack's containers, networks and volumes
+#   scripts/core.sh logs   on the host: print recent logs of the stack
 #   scripts/core.sh url    print the Core base URL
-#   scripts/core.sh logs   print recent logs of the stack
 #
-# External Core: with CORE_URL set, or when no container engine daemon is reachable (the
-# devcontainer), `up` only waits for that Core's /health, `down` does nothing, and no engine
-# is needed. Run `up` on the host and point CORE_URL at it from the devcontainer.
-#
-# Env: CORE_URL (external Core), CORE_VERSION (image tag, default 0.51.2), CORE_PORT
-#      (default 8181, distinct from a local DIAL instance's 8081), CORE_BIND (publish address, default 0.0.0.0 so the devcontainer can reach
-#      the stack through the host alias; use 127.0.0.1 on an untrusted network), CORE_WAIT (seconds, default 180),
-#      CONTAINER_ENGINE (podman or docker; default: the first whose `info` succeeds).
+# Env: CORE_URL (default http://core:8080), KEYCLOAK_URL (default http://keycloak:8900),
+#      CORE_WAIT (seconds to wait for each, default 180), CONTAINER_ENGINE (podman or
+#      docker, for down and logs; default: the first whose `info` succeeds).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export CORE_VERSION="${CORE_VERSION:-0.51.2}"
-export CORE_PORT="${CORE_PORT:-8181}"
-export CORE_BIND="${CORE_BIND:-0.0.0.0}"
+core_url="${CORE_URL:-http://core:8080}"
+keycloak_url="${KEYCLOAK_URL:-http://keycloak:8900}"
 wait_seconds="${CORE_WAIT:-180}"
 network="dial-mcp-gateway-test_default"
-
-engine="${CONTAINER_ENGINE:-}"
-if [ -z "$engine" ]; then
-  for candidate in docker podman; do
-    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" info >/dev/null 2>&1; then
-      engine="$candidate"
-      break
-    fi
-  done
-elif ! command -v "$engine" >/dev/null 2>&1 || ! "$engine" info >/dev/null 2>&1; then
-  engine=""
-fi
-
-external=false
-if [ -n "${CORE_URL:-}" ] || [ -z "$engine" ]; then
-  external=true
-fi
-core_url="${CORE_URL:-http://localhost:${CORE_PORT}}"
-
-compose() {
-  "$engine" compose -f "$root/tests/core/docker-compose.yml" "$@"
-}
 
 wait_for() {
   local url="$1" label="$2" deadline=$((SECONDS + wait_seconds))
@@ -86,52 +63,100 @@ path.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
 }
 
+seed_env() {
+  # seed_env KEY VALUE [PLACEHOLDER...]: sets KEY in .env only while it is missing, empty or
+  # one of the shipped placeholders, so a value the operator chose is never replaced.
+  local key="$1" value="$2" current candidate placeholder=false
+  shift 2
+  current="$(env_value "$key")"
+  if [ -n "$current" ]; then
+    for candidate in "$@"; do
+      if [ "$current" = "$candidate" ]; then placeholder=true; fi
+    done
+    [ "$placeholder" = true ] || return 0
+  fi
+  set_env "$key" "$value"
+}
+
+seed_stack_env() {
+  # The values this stack determines, written to the gitignored .env and never printed.
+  seed_env IDP_ISSUER "${keycloak_url}/realms/dial" "https://idp.example.com/"
+  seed_env IDP_BACKCHANNEL_BASE_URL "$keycloak_url"
+  seed_env KEYCLOAK_ADMIN_URL "$keycloak_url" "http://localhost:8900"
+  seed_env KEYCLOAK_ADMIN_USER "admin"
+  if [ -z "${KEYCLOAK_ADMIN_PASSWORD:-}" ]; then
+    echo "KEYCLOAK_ADMIN_PASSWORD is not set: run this inside the stack's workspace container" >&2
+    return 1
+  fi
+  seed_env KEYCLOAK_ADMIN_PASSWORD "$KEYCLOAK_ADMIN_PASSWORD" "change-me" "generate-me"
+  if [ -z "$(env_value IDP_CLIENT_SECRET)" ]; then
+    set_env IDP_CLIENT_SECRET "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    echo "generated a gateway client secret into .env (IDP_CLIENT_SECRET)"
+  fi
+  if [ -z "$(env_value GATEWAY_SIGNING_KEY)" ] || [ "$(env_value GATEWAY_SIGNING_KEY)" = "generate-me" ]; then
+    # One line with literal \n escapes, the spelling the gateway reads from an env file.
+    set_env GATEWAY_SIGNING_KEY "$(openssl genrsa 2048 2>/dev/null | awk 'BEGIN{ORS="\\n"} {print}')"
+    echo "generated a gateway signing key into .env (GATEWAY_SIGNING_KEY)"
+  fi
+  if [ -z "$(env_value GATEWAY_CUSTODY_KEYS)" ]; then
+    set_env GATEWAY_CUSTODY_KEYS "{\"k-local\":\"$(openssl rand -base64 32)\"}"
+    echo "generated a gateway custody key into .env (GATEWAY_CUSTODY_KEYS)"
+  fi
+}
+
+engine() {
+  # The container engine for `down` and `logs`, which only make sense on the host.
+  local candidate="${CONTAINER_ENGINE:-}"
+  if [ -n "$candidate" ]; then
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" info >/dev/null 2>&1; then
+      echo "$candidate"
+      return 0
+    fi
+  else
+    for candidate in docker podman; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" info >/dev/null 2>&1; then
+        echo "$candidate"
+        return 0
+      fi
+    done
+  fi
+  echo "no container engine is reachable: run this on the host" >&2
+  return 1
+}
+
+compose() {
+  local eng
+  eng="$(engine)" || exit 1
+  "$eng" compose -f "$root/tests/core/docker-compose.yml" "$@"
+}
+
 case "${1:-}" in
   url)
     echo "$core_url"
     ;;
   up)
-    if [ "$external" = true ]; then
-      echo "external Core: waiting for ${core_url}/health"
-      wait_for "${core_url}/health" "Core"
-      echo "Core is healthy at ${core_url}"
-      exit 0
-    fi
-    # The realm's administrator and the provisioning helper share the credential in .env.
-    # The helper refuses the shipped placeholder, so a missing or placeholder password is
-    # replaced with a generated one, written to the gitignored .env and never printed.
     [ -e "$root/.env" ] || cp "$root/.env.example" "$root/.env"
-    KEYCLOAK_ADMIN_USER="$(env_value KEYCLOAK_ADMIN_USER)"
-    KEYCLOAK_ADMIN_PASSWORD="$(env_value KEYCLOAK_ADMIN_PASSWORD)"
-    case "$KEYCLOAK_ADMIN_PASSWORD" in
-      ""|change-me|generate-me)
-        KEYCLOAK_ADMIN_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-        set_env KEYCLOAK_ADMIN_PASSWORD "$KEYCLOAK_ADMIN_PASSWORD"
-        echo "generated a Keycloak admin password into .env (KEYCLOAK_ADMIN_PASSWORD)"
-        ;;
-    esac
-    export KEYCLOAK_ADMIN_USER KEYCLOAK_ADMIN_PASSWORD
-    compose up -d --wait
     wait_for "${core_url}/health" "Core"
-    echo "Core is healthy at ${core_url}"
-    # `keycloak` must resolve on this host (a hosts entry, or the devcontainer's alias).
-    PYTHONUTF8=1 python3 "$root/scripts/provision_keycloak.py"
+    wait_for "${keycloak_url}/realms/dial" "Keycloak"
+    wait_for "${keycloak_url}/realms/upstream" "the upstream realm"
+    echo "Core and Keycloak are healthy"
+    seed_stack_env
+    # The dial provisioning reads its target from `.env`, which an operator may have pointed at
+    # another Keycloak; it runs here only when `.env` names this stack's own.
+    if [ "$(env_value KEYCLOAK_ADMIN_URL)" = "$keycloak_url" ]; then
+      PYTHONUTF8=1 python3 "$root/scripts/provision_keycloak.py"
+    else
+      echo "KEYCLOAK_ADMIN_URL in .env is not this stack's Keycloak (${keycloak_url}): skipping the dial realm provisioning" >&2
+    fi
+    PYTHONUTF8=1 python3 "$root/scripts/provision_upstream_realm.py"
     echo
     echo "Put this line in .env to join the gateway's compose project to this stack:"
     echo "DIAL_COMPOSE_NETWORK=${network}"
     ;;
   down)
-    if [ "$external" = true ]; then
-      echo "external Core: nothing to remove"
-      exit 0
-    fi
     compose down -v --remove-orphans
     ;;
   logs)
-    if [ "$external" = true ]; then
-      echo "external Core: no stack logs here" >&2
-      exit 1
-    fi
     compose logs --tail 200
     ;;
   *)
