@@ -21,7 +21,7 @@
 
 - [x] 3.1 Rewrite `core.sh up` as an idempotent bootstrap (wait for Core and Keycloak, seed `.env`, provision) and keep `down`, `logs` and `url`; verify `bash -n` and a scripted run against a scratch `.env` that placeholders are filled, an operator value is kept, and a second run changes nothing.
 - [x] 3.2 Add the idempotent toolset-registration fixture and the headless-login helper (reused for both realms); verify the helper against a mocked login page in a unit test that runs without the stack (`make test`).
-- [ ] 3.3 Make the gateway session fixture start the gateway from the working tree, wait for it through the router and stop it at session end; verify the fixture's startup-failure message with the stack down.
+- [x] 3.3 Make the gateway session fixture start the gateway from the working tree, wait for it through the router and stop it at session end; verify the fixture's startup-failure message with the stack down.
 - [x] 3.4 Add the gateway-trust, discovery and dynamic-registration, and full sign-in tests; verify they pass under `CORE_URL=http://core:8080 pytest -m core` in the devcontainer.
 
 ## 4. CI and documentation
