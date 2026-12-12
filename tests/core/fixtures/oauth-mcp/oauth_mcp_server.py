@@ -15,7 +15,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from jwt_verify import VerifyError, verify_token
+from jwt_verify import UNKNOWN_KEY, VerifyError, verify_token
 
 PORT = int(os.environ.get("PORT", "9100"))
 SELF = os.environ.get("SELF_ORIGIN", "http://mcp-oauth-fixture:9100")
@@ -44,7 +44,7 @@ def authorize(header: str | None) -> bool:
         verify_token(token, _jwks, ISSUER, time.time())
     except VerifyError as first:
         # A key the cache lacks may be a rotated one: refetch once, then decide.
-        if str(first) != "unknown key":
+        if str(first) != UNKNOWN_KEY:
             return False
         try:
             refresh_keys()
@@ -88,7 +88,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(
                 401,
                 {"error": "unauthorized"},
-                {"WWW-Authenticate": f'Bearer resource_metadata="{SELF}{METADATA_PATH}/mcp"'},
+                {
+                    "WWW-Authenticate": f'Bearer resource_metadata="{SELF}{METADATA_PATH}/mcp"'
+                },
             )
             return
         try:

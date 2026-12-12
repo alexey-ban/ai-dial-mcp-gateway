@@ -29,7 +29,8 @@ GOOD = {"iss": ISSUER, "exp": NOW + 60}
 
 def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("oauth_fixture_jwt_verify", FIXTURE)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -112,7 +113,7 @@ def test_rejects_an_expired_or_unusable_expiry(keys: Keys, expiry: Any) -> None:
 
 
 def test_rejects_alg_none(keys: Keys) -> None:
-    token = jwt.encode(GOOD, key=None, algorithm="none", headers={"kid": "k1"})
+    token = jwt.encode(GOOD, key="", algorithm="none", headers={"kid": "k1"})
     with pytest.raises(verifier.VerifyError, match="unsupported algorithm"):
         verifier.verify_token(token, keys.jwks, ISSUER, NOW)
 

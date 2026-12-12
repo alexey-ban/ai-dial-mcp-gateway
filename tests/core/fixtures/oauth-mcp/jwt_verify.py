@@ -22,6 +22,17 @@ from typing import Any
 _SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 _MIN_MODULUS_BITS = 2048
 
+# The reasons a token is refused; `VerifyError`'s message is one of these.
+MALFORMED = "malformed token"
+UNKNOWN_KEY = "unknown key"
+BAD_SIGNATURE = "bad signature"
+UNSUPPORTED_ALGORITHM = "unsupported algorithm"
+WRONG_ISSUER = "wrong issuer"
+EXPIRED = "expired"
+
+_JWT_PARTS = 3
+_MIN_EXPONENT = 3
+
 
 class VerifyError(Exception):
     """The token is not acceptable; the message names the reason."""
@@ -31,43 +42,43 @@ def _b64url_decode(value: str) -> bytes:
     try:
         return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
     except (binascii.Error, ValueError) as error:
-        raise VerifyError("malformed token") from error
+        raise VerifyError(MALFORMED) from error
 
 
 def _decode_json(value: str) -> dict[str, Any]:
     try:
         decoded = json.loads(_b64url_decode(value))
     except (UnicodeDecodeError, ValueError) as error:
-        raise VerifyError("malformed token") from error
+        raise VerifyError(MALFORMED) from error
     if not isinstance(decoded, dict):
-        raise VerifyError("malformed token")
+        raise VerifyError(MALFORMED)
     return decoded
 
 
 def _jwk_integer(jwk: dict[str, Any], name: str) -> int:
     value = jwk.get(name)
     if not isinstance(value, str):
-        raise VerifyError("unknown key")
+        raise VerifyError(UNKNOWN_KEY)
     return int.from_bytes(_b64url_decode(value), "big")
 
 
 def _verify_rs256(signing_input: bytes, signature: bytes, jwk: dict[str, Any]) -> None:
     modulus = _jwk_integer(jwk, "n")
     exponent = _jwk_integer(jwk, "e")
-    if modulus.bit_length() < _MIN_MODULUS_BITS or exponent < 3:
-        raise VerifyError("unknown key")
+    if modulus.bit_length() < _MIN_MODULUS_BITS or exponent < _MIN_EXPONENT:
+        raise VerifyError(UNKNOWN_KEY)
     size = (modulus.bit_length() + 7) // 8
     if len(signature) != size:
-        raise VerifyError("bad signature")
+        raise VerifyError(BAD_SIGNATURE)
     number = int.from_bytes(signature, "big")
     if number >= modulus:
-        raise VerifyError("bad signature")
+        raise VerifyError(BAD_SIGNATURE)
     actual = pow(number, exponent, modulus).to_bytes(size, "big")
     digest_info = _SHA256_DIGEST_INFO + hashlib.sha256(signing_input).digest()
     padding = b"\xff" * (size - len(digest_info) - 3)
     expected = b"\x00\x01" + padding + b"\x00" + digest_info
     if not hmac.compare_digest(actual, expected):
-        raise VerifyError("bad signature")
+        raise VerifyError(BAD_SIGNATURE)
 
 
 def verify_token(
@@ -79,13 +90,13 @@ def verify_token(
     the epoch.
     """
     parts = str(token).split(".")
-    if len(parts) != 3:
-        raise VerifyError("malformed token")
+    if len(parts) != _JWT_PARTS:
+        raise VerifyError(MALFORMED)
     header = _decode_json(parts[0])
     claims = _decode_json(parts[1])
     signature = _b64url_decode(parts[2])
     if header.get("alg") != "RS256":
-        raise VerifyError("unsupported algorithm")
+        raise VerifyError(UNSUPPORTED_ALGORITHM)
     keys = jwks.get("keys") or []
     jwk = next(
         (
@@ -98,11 +109,11 @@ def verify_token(
         None,
     )
     if jwk is None:
-        raise VerifyError("unknown key")
+        raise VerifyError(UNKNOWN_KEY)
     _verify_rs256(f"{parts[0]}.{parts[1]}".encode("ascii"), signature, jwk)
     if claims.get("iss") != issuer:
-        raise VerifyError("wrong issuer")
+        raise VerifyError(WRONG_ISSUER)
     expiry = claims.get("exp")
     if isinstance(expiry, bool) or not isinstance(expiry, int | float) or expiry <= now:
-        raise VerifyError("expired")
+        raise VerifyError(EXPIRED)
     return claims
