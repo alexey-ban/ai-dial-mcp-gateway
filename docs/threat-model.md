@@ -1277,6 +1277,37 @@ placement notes.
    and denylist; the residual interval is the time between refreshes plus each minted
    token's own life, recorded as RES-6.**
 
+### T1-17 Multi-provider federation: provider mix-up, subject collision, the chooser
+
+*Scope:* deployments that configure several identity providers (`IDP_PROVIDERS_FILE`). A
+single-provider deployment is the degenerate case and is unchanged.
+
+- **Mix-up between providers.** The property the single-issuer shape gave (every identity
+  token is verified against exactly one pinned issuer and its keys) is kept per sign-in: the
+  provider is chosen once, stored on the server-side flow record, and the callback resolves
+  that provider's client from the record, never from a request value. A token another
+  provider issued and signed fails the bound provider's issuer pin and key check. The id is
+  then carried in the signed gateway code and refresh token, so a refresh re-reads claims
+  from the same provider and a forged or edited id is refused by the signature.
+- **Provider trust isolation.** Each provider has its own client, discovery cache, key set
+  and secret; a misconfigured or compromised provider can assert any `sub` for sign-ins
+  bound to it, and nothing for sign-ins bound to another. It can, however, assert a `sub`
+  that another provider's user holds, if Core fronts both: the per-provider isolation does
+  not make `sub` spaces disjoint. Residual, accepted and documented: the operator keeps the
+  spaces disjoint, or sets `sub_prefix` on providers Core does not front.
+- **No account linking.** The same person through two providers is two subjects; the gateway
+  never merges them.
+- **Provider ids.** An opaque, narrow-alphabet handle from operator configuration. An unknown
+  or disabled id in the `idp` parameter is refused with no fallback, so the parameter cannot
+  steer a sign-in to anything the operator did not configure, and it is never a URL.
+- **The chooser.** Server-rendered, no script, no form; each choice is a link carrying the
+  flow id and a provider id. It reflects no request parameter, carries the page family's
+  headers (`frame-ancestors 'none'`, a strict CSP, `no-referrer`), and binding is
+  single-use per flow, so a second choice against a bound flow lands on the expired-flow
+  page. The flow id is the same unguessable capability the callbacks already rely on.
+- **Secrets.** Provider client secrets are file references only; a literal in the providers
+  file is refused at startup and never echoed.
+
 ### T2-1 Server-side request forgery (CIMD)
 1. Reduce Attack Surface — registration prefers pre-registered clients and CIMD; the
    fetch is the only client-steered egress (spec).

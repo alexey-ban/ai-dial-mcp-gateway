@@ -35,7 +35,7 @@
 
 ## 6. Docs and checks
 
-- [ ] 6.1 Update `docs/threat-model.md` (per-provider trust isolation, mix-up, chooser, sub collision)
-- [ ] 6.2 Document the providers file in `docs/gateway-configuration.md` and `.env.example`
-- [ ] 6.3 Tick P4 in `docs/production-roadmap.md`
+- [x] 6.1 Update `docs/threat-model.md` (per-provider trust isolation, mix-up, chooser, sub collision)
+- [x] 6.2 Document the providers file in `docs/gateway-configuration.md` and `.env.example`
+- [x] 6.3 Tick P4 in `docs/production-roadmap.md`
 - [ ] 6.4 `make all`, `uv run mypy`, `uv run bandit -r gateway`, `gitleaks detect`, leak check

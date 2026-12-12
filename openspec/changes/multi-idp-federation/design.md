@@ -35,11 +35,12 @@ See proposal.md for motivation.
    the existing `IDP_*` variables synthesise one `default` entry. Both set is a startup error.
    Secrets are file references only. Alternative: numbered env vars; rejected as unwieldy
    for per-provider claim paths.
-3. **Provider id in sealed state.** The provider id is stored on the flow record, copied into
-   the gateway code's bindings, and sealed inside the refresh-token custody envelope next to
-   the subject. Callback and refresh resolve the client from that id, so a mix-up cannot pick
-   another provider's keys. A missing id (a token minted before this change) resolves to
-   `default`.
+3. **Provider id bound into the flow, the code and the refresh token.** The provider id is
+   stored on the flow record, copied into the gateway code's bindings, and carried as a signed
+   member of the refresh token (omitted for the `default` provider, so single-provider tokens
+   keep their shape). Callback and refresh resolve the client from that id, so a mix-up cannot
+   pick another provider's keys. A token without the member resolves to `default`; an id the
+   registry no longer serves refuses the refresh.
 4. **Authlib for the OAuth2 client leg only.** Authlib's async httpx client builds the
    authorization request (PKCE S256) and performs the code and refresh grants. All JWT work
    stays on `pyjwt`, including the pinned algorithm, `kid` selection, exact `iss` pin and the
@@ -64,7 +65,7 @@ See proposal.md for motivation.
   optional prefix isolates providers Core does not front; no linking is ever performed.
 - [Authlib defaults looser than the pinned behaviour] → Authlib does not verify id tokens
   here; the swap is covered by unchanged mocked tests plus new binding and mix-up tests.
-- [Provider-id confusion at callback] → id sealed in state, code and custody; verified
+- [Provider-id confusion at callback] → id bound in the flow record, the code and the signed refresh token; verified
   against the bound provider's issuer only.
 - [Chooser abuse (framing, reflection, open redirect)] → fixed headers, no reflected input,
   choices are opaque ids resolved server-side.

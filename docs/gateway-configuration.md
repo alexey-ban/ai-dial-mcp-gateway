@@ -713,6 +713,73 @@ upstream registers it — the migration runbook is in
 [the local environment](local-environment.md), and [the deployment
 contract](pod-contract.md) states the deployment-facing configuration it rides on.
 
+### Several identity providers
+
+One gateway can front several OIDC providers side by side. Set `IDP_PROVIDERS_FILE` to the
+path of a JSON file and **unset the single-provider `IDP_*` settings**: configuring both
+spellings is a startup error naming the settings in the way. Without the file, the `IDP_*`
+settings define one implicit provider with the id `default`, and nothing below applies.
+
+```json
+{
+  "providers": [
+    {
+      "id": "workforce",
+      "display_name": "Company sign-in",
+      "issuer": "https://<workforce-issuer>/",
+      "client_id": "<client-id>",
+      "client_secret_file": "/run/secrets/<workforce-secret>",
+      "client_scopes": "openid,profile,email",
+      "sso_session_max_seconds": 28800
+    },
+    {
+      "id": "customers",
+      "display_name": "Customer sign-in",
+      "issuer": "https://<customer-issuer>/",
+      "client_id": "<client-id>",
+      "client_secret_file": "/run/secrets/<customer-secret>",
+      "pkce_enabled": false,
+      "roles_source_path": "extension_roles",
+      "sso_session_max_seconds": 28800,
+      "sub_prefix": "customers:"
+    }
+  ]
+}
+```
+
+| Member | Required | Meaning |
+|---|---|---|
+| `id` | yes | An opaque handle: 1-32 characters of lowercase letters, digits, `-` or `_`. Unique. It travels in the `idp` request parameter and in the refresh token. |
+| `issuer` | yes | The pinned issuer. Unique across entries. Same rules as `IDP_ISSUER`. |
+| `client_id`, `client_secret_file` | yes | The gateway's confidential client at this provider. The secret is a **file reference only**: a literal secret in the file is an unknown member and is refused without being echoed. |
+| `sso_session_max_seconds` | yes | The provider's declared session bound; `GATEWAY_REFRESH_TTL_SECONDS` must not exceed it. |
+| `display_name` | no | The label the chooser shows (default: the id). |
+| `client_scopes`, `pkce_enabled`, `backchannel_base_url` | no | Same meaning as the `IDP_*` settings of the same name. |
+| `authorization_endpoint`, `token_endpoint`, `jwks_uri` | no | The direct endpoint trio: all three or none. |
+| `roles_source_path` | no | This provider's roles claim path; defaults to `ROLES_SOURCE_PATH`. |
+| `sub_prefix` | no | See below. |
+| `enabled` | no | `false` keeps the entry (its id and issuer still count for uniqueness) but offers no sign-in through it and refuses its refresh tokens. |
+
+**Selection.** `/dial/authorize` accepts an optional `idp` parameter naming a provider id.
+An id the registry does not serve is refused as `invalid_request`, with no fallback to
+another provider. With several providers and no `idp`, the user sees a chooser page that
+lists the display names; with one provider there is no chooser. All providers share the one
+callback, `/dial/callback/idp`, which every provider's client must be registered against.
+
+**Binding.** The provider chosen for a sign-in is bound to it for good: the identity token is
+verified only against that provider's issuer and keys, and the refresh token carries the
+provider id, so every refresh re-reads claims from the same provider. A refresh token bound
+to a provider that is no longer configured (or is disabled) is refused. Tokens issued before
+this feature carry no id and belong to the provider named `default`.
+
+**Subject.** The minted `sub` is the provider's `sub`, unchanged, so a user is the same
+person to Core through the gateway as through DIAL's own sign-in. The gateway never links
+accounts across providers. If two providers that Core also fronts can issue the same `sub`
+for different people, keeping those spaces disjoint is the operator's job. A provider that
+Core does not front for the Chat UI can set `sub_prefix`: its users then get `sub` equal to
+the prefix followed by the provider's `sub`, and are gateway-only identities whose stored
+credentials are not shared with any other path.
+
 ### The identity leg's endpoint source
 
 The identity leg uses three endpoints: the **authorization endpoint** its browser
