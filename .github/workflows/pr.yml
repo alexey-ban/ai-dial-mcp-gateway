@@ -39,6 +39,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Run the core tests in the workspace container
+        # The action builds a generated Dockerfile in a temporary directory outside the build
+        # context; Compose's Bake builder refuses to read it without an explicit grant, so the
+        # classic builder is used for this build.
+        env:
+          COMPOSE_BAKE: "false"
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
         with:
           configFile: .devcontainer/ci/devcontainer.json
