@@ -207,10 +207,14 @@ class RegistrationStore:
             # a client id answered but not persisted is an id that stops resolving on
             # the next restart, which is the failure the store exists to prevent.
             del self._records[client_id]
+            # The path is for the operator's log only: the message below is answered to
+            # an unauthenticated client, which has no business learning where the
+            # gateway keeps its store.
+            _LOGGER.error("the registration store at %s could not be written", self._path)
             message = (
-                f"the registration could not be written to the gateway's store at "
-                f"{self._path}; no registration was created. An administrator should "
-                f"check that the volume is writable."
+                "the registration could not be saved by the gateway; no registration "
+                "was created. An administrator should check that the gateway's store "
+                "volume is writable."
             )
             raise RegistrationError(message) from None
         return record
