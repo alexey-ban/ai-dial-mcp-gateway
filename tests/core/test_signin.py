@@ -269,27 +269,27 @@ def _credential_status(core_url: str, toolset: str, token: str) -> str | None:
 
 
 def test_a_credential_is_stored_for_the_second_providers_user_alone(
-    gateway: str, core_url: str, registered_toolset: str
+    gateway: str, core_url: str, unused_toolset: str
 ) -> None:
     """Core keys the stored credential by the `sub` the gateway copies, so a user who signs
     in through the second realm gets a credential of their own: Core reports it for that
     user and leaves the first realm's user exactly as it was."""
     first = _keycloak_token("dial", TEST_USER)
     second = _keycloak_token("dial2", SECOND_REALM_USER)
-    first_before = _credential_status(core_url, registered_toolset, first)
-    assert _credential_status(core_url, registered_toolset, second) != "SIGNED_IN"
+    first_before = _credential_status(core_url, unused_toolset, first)
+    assert _credential_status(core_url, unused_toolset, second) != "SIGNED_IN"
 
     session = Browser(rewrites={GATEWAY_ORIGIN: gateway})
     try:
-        path = f"/dial/toolsets/public/{registered_toolset}/mcp"
+        path = f"/dial/toolsets/public/{unused_toolset}/mcp"
         token = _mint_token(
             gateway, session, f"{GATEWAY_ORIGIN}{path}", idp=SECOND_PROVIDER
         )
     finally:
         session.close()
 
-    assert _credential_status(core_url, registered_toolset, second) == "SIGNED_IN"
-    assert _credential_status(core_url, registered_toolset, first) == first_before
+    assert _credential_status(core_url, unused_toolset, second) == "SIGNED_IN"
+    assert _credential_status(core_url, unused_toolset, first) == first_before
     url = f"{gateway}{path}"
     _mcp(url, token, "initialize", 1)
     names = [

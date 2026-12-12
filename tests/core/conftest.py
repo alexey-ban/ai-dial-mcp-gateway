@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -241,9 +242,8 @@ def _wait_for_gateway(process: subprocess.Popen[bytes], log_path: Path) -> None:
     )
 
 
-@pytest.fixture(scope="session")
-def registered_toolset(core_url: str, user_token: str) -> str:
-    """Register the OAuth-protected fixture as a toolset, idempotently.
+def _register_toolset(core_url: str, user_token: str, name: str) -> str:
+    """Register the OAuth-protected fixture as a toolset called `name`, idempotently.
 
     The toolset lives in the `public` bucket: the gateway reads it as `toolsets/public/<name>`
     through Core's deployment resolution, which refuses a stored toolset in the `platform`
@@ -254,7 +254,7 @@ def registered_toolset(core_url: str, user_token: str) -> str:
     the gateway's upstream callback must come first there; the stack's configuration
     carries it first.
     """
-    url = f"{core_url}/v1/toolsets/public/{TOOLSET_NAME}"
+    url = f"{core_url}/v1/toolsets/public/{name}"
     headers = {"Authorization": f"Bearer {user_token}"}
     httpx.delete(url, headers=headers, timeout=30)
     response = httpx.put(
@@ -273,4 +273,22 @@ def registered_toolset(core_url: str, user_token: str) -> str:
         timeout=120,
     )
     assert response.status_code in (200, 201), response.text
-    return TOOLSET_NAME
+    return name
+
+
+@pytest.fixture(scope="session")
+def registered_toolset(core_url: str, user_token: str) -> str:
+    """The shared OAuth-protected fixture toolset, recreated once per session."""
+    return _register_toolset(core_url, user_token, TOOLSET_NAME)
+
+
+@pytest.fixture
+def unused_toolset(core_url: str, user_token: str) -> str:
+    """A toolset under a name no earlier run used.
+
+    Core keeps a user's stored credential after the toolset is deleted and recreated, so a
+    test that needs a user with no credential yet registers its own toolset.
+    """
+    return _register_toolset(
+        core_url, user_token, f"{TOOLSET_NAME}-{uuid.uuid4().hex[:8]}"
+    )
