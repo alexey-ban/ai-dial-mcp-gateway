@@ -28,5 +28,8 @@ jobs:
       promote: ${{ github.event_name == 'workflow_dispatch' && inputs.promote }}
       python-version: "3.12"
       python-package-manager: "uv"
-      dockerhub-enabled: true
+      # FORK ONLY: Docker Hub publishing is off because the fork has no Docker Hub
+      # account or secrets. Restore to `true` (and drop this comment) before merging
+      # into the upstream repository.
+      dockerhub-enabled: false
     secrets: inherit

@@ -1,15 +1,16 @@
+# FORK ONLY: disabled. The `/deploy-review` command dispatches to the internal
+# `epam/ai-dial-ci` repository and needs ACTIONS_BOT_TOKEN, neither of which a fork has.
+# The comment trigger is removed and the job is switched off; restore the
+# `issue_comment` trigger and the original `if:` before merging upstream.
 name: Slash Command Dispatch
 on:
-  issue_comment:
-    types: [created]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   slashCommandDispatch:
     runs-on: ubuntu-latest
-    if: |
-      github.event.issue.pull_request &&
-      github.event.issue.state == 'open'
+    if: ${{ false }} # FORK ONLY: disabled, see the note at the top of this file.
     steps:
       - name: Slash Command Dispatch
         id: scd
