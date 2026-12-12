@@ -48,10 +48,12 @@ See proposal.md for motivation.
    provider instead; all JWT work stays on `pyjwt`. Revisit if a feature (for example SAML)
    needs the library.
 5. **Chooser as a pending-flow step.** `/authorize` validates the request and allocates the
-   flow as today, then either redirects (hint or single provider) or renders the chooser whose
-   choices are `POST`s carrying the flow id and an opaque provider id. Nothing from the
-   original query is reflected. Headers: `frame-ancestors 'none'`, CSP `default-src 'none'`
-   with only the form action allowed.
+   flow as today, then either redirects (hint or single provider) or renders the chooser. Each
+   choice is a plain link (`GET`) carrying the flow id and an opaque provider id, because the
+   page family's `form-action 'self'` stops a browser following a form's redirect to the
+   provider. Nothing from the original query is reflected. Headers: `frame-ancestors 'none'`,
+   `default-src 'none'` and a style hash. The choice binds the flow once; a second choice
+   lands on the expired-flow page.
 4b. **Subject.** `sub` is copied bare. An optional `sub_prefix` per provider is applied at
    mint time and at refresh, and is part of the custody binding so it cannot drift.
 5b. **Specs.** The new `idp-federation` capability states the per-provider scoping rule once,

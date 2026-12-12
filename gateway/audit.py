@@ -122,6 +122,22 @@ class AuditTrail:
             idp=getattr(flow, "provider_id", None),
         )
 
+    def idp_chosen(self, flow: object) -> None:
+        """The user picked an identity provider on the chooser and the flow was bound to it."""
+        self._emit(
+            "idp_chosen",
+            flow_id=getattr(flow, "flow_id", None),
+            idp=getattr(flow, "provider_id", None),
+        )
+
+    def idp_choice_refused(self, reason: str, *, flow_id: str | None = None) -> None:
+        """A chooser choice was refused: no live unbound flow, or no such provider.
+
+        The reason is one of this gateway's own fixed tokens; nothing the request supplied
+        is recorded, not even the provider id it named.
+        """
+        self._emit("idp_choice_refused", reason=reason, flow_id=flow_id)
+
     def flow_refused(  # noqa: PLR0913 - one parameter per non-credential fact a refusal may carry
         self,
         reason: str,

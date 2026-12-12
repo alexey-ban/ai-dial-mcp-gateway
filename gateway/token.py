@@ -51,7 +51,7 @@ from gateway import errors
 from gateway.codes import CodeError, decode_code, verify_pkce
 from gateway.custody import CustodyError
 from gateway.idp import IdentityProviderError, RefreshGrantError
-from gateway.providers import DEFAULT_PROVIDER_ID
+from gateway.providers import DEFAULT_PROVIDER_ID, SubjectCollisionError
 from gateway.requests import capped_body
 from gateway.runtime import Runtime
 from gateway.settings import (
@@ -762,9 +762,12 @@ async def _fresh_claims(
     except IdentityProviderError as exc:
         raise _claims_read_refusal() from exc
 
-    fresh_subject = runtime.providers.subject_for(
-        provider_id, str(fresh_claims.get("sub", ""))
-    )
+    try:
+        fresh_subject = runtime.providers.subject_for(
+            provider_id, str(fresh_claims.get("sub", ""))
+        )
+    except SubjectCollisionError as exc:
+        raise _claims_read_refusal() from exc
     if fresh_subject != subject:
         raise _claims_read_refusal()
     return fresh_claims, new_provider_token

@@ -56,6 +56,7 @@ from gateway.flow import (
 )
 from gateway.idp import IdentityProviderError
 from gateway.pages import html_page
+from gateway.providers import SubjectCollisionError
 from gateway.requests import capped_body
 from gateway.runtime import Runtime
 from gateway.state import FlowRecord
@@ -166,17 +167,23 @@ async def choose_idp(request: Request) -> Response:
     flow_id = request.query_params.get("flow_id")
     record = runtime.flows.get(flow_id) if flow_id else None
     if record is None or record.provider_id is not None:
+        runtime.audit.idp_choice_refused("no_open_flow")
         return errors.flow_expired_page(_EXPIRED_FLOW_REASON)
 
     provider_id = request.query_params.get("idp") or ""
     client = runtime.providers.client(provider_id)
     if client is None:
+        runtime.audit.idp_choice_refused("unknown_idp", flow_id=record.flow_id)
         return errors.gateway_error_page(400, _BAD_CHOICE)
 
     record.provider_id = provider_id
+    runtime.audit.idp_chosen(record)
     try:
         destination = await begin_identity_leg(record, runtime.settings, client)
     except IdentityProviderError as exc:
+        # The leg could not start (an unreachable discovery document): leave the flow
+        # unbound so the user can choose again rather than stranding it until its TTL.
+        record.provider_id = None
         return identity_error_response(exc)
     return RedirectResponse(
         destination,
@@ -375,7 +382,11 @@ def _minted_subject(runtime: Runtime, record: FlowRecord) -> str:
     subject = (record.identity_claims or {}).get("sub")
     if not isinstance(subject, str) or not subject:
         return ""
-    return runtime.providers.subject_for(record.provider_id or "", subject)
+    try:
+        return runtime.providers.subject_for(record.provider_id or "", subject)
+    except SubjectCollisionError:
+        # No token will be minted for it (issuance refuses), so no approval can match.
+        return ""
 
 
 def _core_read_refusal(

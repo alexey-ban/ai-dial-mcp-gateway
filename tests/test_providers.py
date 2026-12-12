@@ -10,6 +10,7 @@ from gateway.providers import (
     DEFAULT_PROVIDER_ID,
     ProviderConfigError,
     ProviderRegistry,
+    SubjectCollisionError,
 )
 from gateway.settings import Settings
 from pydantic import ValidationError
@@ -213,4 +214,70 @@ def test_an_unreadable_or_malformed_file_is_refused(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ProviderConfigError, match="not valid JSON"):
+        ProviderRegistry.from_settings(settings)
+
+
+@pytest.mark.parametrize("bad", ["", "has space", "x" * 40, "a/b", "<b>"])
+def test_a_prefix_outside_the_narrow_alphabet_is_refused(
+    tmp_path: Path, bad: str
+) -> None:
+    config = entry(tmp_path, "a", ISSUER_A, sub_prefix=bad)
+
+    with pytest.raises(ProviderConfigError):
+        ProviderRegistry.from_settings(settings_without_legacy(tmp_path, [config]))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("a:", "a:"), ("a:", "a:b:"), ("x", "xy")]
+)
+def test_prefixes_must_be_distinct_and_none_may_start_another(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    settings = settings_without_legacy(
+        tmp_path,
+        [
+            entry(tmp_path, "a", ISSUER_A, sub_prefix=first),
+            entry(tmp_path, "b", ISSUER_B, sub_prefix=second),
+        ],
+    )
+
+    with pytest.raises(ProviderConfigError, match="prefix"):
+        ProviderRegistry.from_settings(settings)
+
+
+def test_a_bare_provider_cannot_assert_a_subject_that_starts_with_a_prefix(
+    tmp_path: Path,
+) -> None:
+    settings = settings_without_legacy(
+        tmp_path,
+        [
+            entry(tmp_path, "a", ISSUER_A),
+            entry(tmp_path, "b", ISSUER_B, sub_prefix="b:"),
+        ],
+    )
+    registry = ProviderRegistry.from_settings(settings)
+
+    assert registry.subject_for("a", "123") == "123"
+    assert registry.subject_for("b", "123") == "b:123"
+    with pytest.raises(SubjectCollisionError):
+        registry.subject_for("a", "b:123")
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "HTTPS://IDP-B.EXAMPLE.COM/realms/b",
+        "https://idp-b.example.com:443/realms/b/",
+        "https://idp-b.example.com/realms/b//",
+    ],
+)
+def test_duplicate_issuers_are_found_across_spellings(
+    tmp_path: Path, spelling: str
+) -> None:
+    settings = settings_without_legacy(
+        tmp_path,
+        [entry(tmp_path, "a", ISSUER_B), entry(tmp_path, "b", spelling)],
+    )
+
+    with pytest.raises(ProviderConfigError, match="issuer"):
         ProviderRegistry.from_settings(settings)

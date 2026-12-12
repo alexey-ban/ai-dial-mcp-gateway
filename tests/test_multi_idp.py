@@ -22,6 +22,7 @@ import jwt
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from gateway.idp import IdentityProviderError
 from gateway.settings import Settings
 
 from tests.conftest import (
@@ -529,3 +530,73 @@ def test_origin_is_the_gateways_own() -> None:
     # Guards the shared constants these tests import: a drift in the origin they assume
     # would make every redirect assertion above vacuous.
     assert ORIGIN == "http://localhost:8090"
+
+
+def test_a_bare_providers_subject_that_mimics_a_prefixed_identity_mints_nothing(
+    private_key_pem: str, tmp_path: Path
+) -> None:
+    """Provider A has no prefix; provider B prefixes with `b:`. A user at A whose `sub` is
+    `b:<x>` would otherwise mint exactly B's identity for `<x>`."""
+    with two_provider_gateway(
+        private_key_pem, tmp_path, approved=("b:victim",), b={"sub_prefix": "b:"}
+    ) as (client, router, idps):
+        router.post(endpoints("a")["token_endpoint"]).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "access_token": token_from(idps["a"], "a", sub="b:victim"),
+                    "refresh_token": PROVIDER_REFRESH_TOKEN,
+                    "token_type": "Bearer",
+                },
+            )
+        )
+        response = callback_for(client, "a")
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert "code=" not in response.headers.get("location", "")
+
+
+def audit_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
+    return [
+        json.loads(r.getMessage())
+        for r in caplog.records
+        if r.name == "gateway.audit" and r.getMessage().startswith("{")
+    ]
+
+
+def test_the_chooser_binding_and_its_refusals_are_audited(
+    private_key_pem: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO", logger="gateway.audit")
+    with two_provider_gateway(private_key_pem, tmp_path) as (client, _, _):
+        links = choice_links(authorize(client).text)
+        client.get(links["Provider A"].replace("idp=a", "idp=zzz"))
+        client.get(links["Provider A"])
+        client.get(links["Provider B"])
+
+    events = audit_events(caplog)
+    chosen = [e for e in events if e["event"] == "idp_chosen"]
+    refused = [e for e in events if e["event"] == "idp_choice_refused"]
+    assert [e["idp"] for e in chosen] == ["a"]
+    assert [e["reason"] for e in refused] == ["unknown_idp", "no_open_flow"]
+    assert "zzz" not in json.dumps(events)
+
+
+def test_a_chooser_choice_whose_leg_cannot_start_leaves_the_flow_unbound(
+    private_key_pem: str, tmp_path: Path
+) -> None:
+    with two_provider_gateway(private_key_pem, tmp_path) as (client, _, _):
+        link = choice_links(authorize(client).text)["Provider A"]
+        flows = runtime_of(client).flows
+        flow = next(iter(flows._flows.values()))
+        provider = runtime_of(client).providers.client("a")
+        assert provider is not None
+
+        async def broken(**_: object) -> str:
+            raise IdentityProviderError("unreachable")
+
+        provider.authorization_url = broken  # type: ignore[method-assign]
+        failed = client.get(link)
+
+    assert failed.status_code >= HTTPStatus.BAD_REQUEST
+    assert flow.provider_id is None

@@ -757,7 +757,7 @@ settings define one implicit provider with the id `default`, and nothing below a
 | `client_scopes`, `pkce_enabled`, `backchannel_base_url` | no | Same meaning as the `IDP_*` settings of the same name. |
 | `authorization_endpoint`, `token_endpoint`, `jwks_uri` | no | The direct endpoint trio: all three or none. |
 | `roles_source_path` | no | This provider's roles claim path; defaults to `ROLES_SOURCE_PATH`. |
-| `sub_prefix` | no | See below. |
+| `sub_prefix` | no | See below. 1-32 characters of letters, digits, `.`, `_`, `:` or `-`. Prefixes must be distinct and none may start another. |
 | `enabled` | no | `false` keeps the entry (its id and issuer still count for uniqueness) but offers no sign-in through it and refuses its refresh tokens. |
 
 **Selection.** `/dial/authorize` accepts an optional `idp` parameter naming a provider id.
@@ -778,7 +778,9 @@ accounts across providers. If two providers that Core also fronts can issue the 
 for different people, keeping those spaces disjoint is the operator's job. A provider that
 Core does not front for the Chat UI can set `sub_prefix`: its users then get `sub` equal to
 the prefix followed by the provider's `sub`, and are gateway-only identities whose stored
-credentials are not shared with any other path.
+credentials are not shared with any other path. A provider **without** a prefix cannot assert
+a `sub` that begins with any configured prefix: that sign-in is refused, so a prefix cannot be
+forged from a bare provider.
 
 ### The identity leg's endpoint source
 

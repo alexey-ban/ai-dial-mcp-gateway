@@ -37,8 +37,30 @@ _PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 _DISPLAY_NAME_MAX = 64
 
 
+# A subject prefix is a short literal in a narrow alphabet, so it can never be mistaken for
+# markup or a separator a downstream parser treats specially.
+_SUB_PREFIX = re.compile(r"[A-Za-z0-9._:-]{1,32}")
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 class ProviderConfigError(ValueError):
     """The providers configuration is unusable; the message names the provider and field."""
+
+
+class SubjectCollisionError(ValueError):
+    """A provider asserted a `sub` that would mint another provider's prefixed identity."""
+
+
+def _issuer_key(issuer: str) -> tuple[str, str, int | None, str]:
+    """An issuer reduced to what identifies it: scheme and host lowercased, a default port
+    dropped, and no trailing slash, so two spellings of one issuer compare equal."""
+    parts = urlsplit(issuer)
+    scheme = parts.scheme.lower()
+    port = parts.port
+    if port == _DEFAULT_PORTS.get(scheme):
+        port = None
+    return scheme, (parts.hostname or "").lower(), port, parts.path.rstrip("/")
 
 
 class ProviderConfig(BaseModel):
@@ -98,6 +120,11 @@ def _validate(config: ProviderConfig, settings: Settings) -> str:
         raise _refuse(
             pid,
             f"display_name must be 1-{_DISPLAY_NAME_MAX} characters",
+        )
+    if config.sub_prefix is not None and not _SUB_PREFIX.fullmatch(config.sub_prefix):
+        raise _refuse(
+            pid,
+            "sub_prefix must be 1-32 characters of letters, digits, '.', '_', ':' or '-'",
         )
     _check_url(pid, "issuer", config.issuer)
     override = config.backchannel_base_url
@@ -164,6 +191,8 @@ def _provider_settings(base: Settings, config: ProviderConfig, secret: str) -> S
     that provider's alone. Every other setting (timeouts, the public origin, token
     lifetimes) is the deployment's and is shared.
     """
+    # `model_copy` skips the `Settings` validators on purpose: `_validate` has already applied
+    # the equivalent checks to this provider's entry, and a pinned test keeps the two in step.
     update: dict[str, Any] = {
         "idp_issuer": config.issuer,
         "idp_client_id": config.client_id,
@@ -193,6 +222,11 @@ class ProviderRegistry:
             raise ProviderConfigError(message)
         self._configs = {config.id: config for config, _ in entries}
         self._clients = {config.id: client for config, client in entries}
+        # Every configured prefix, for the mint-time check that a provider without that
+        # prefix cannot assert a `sub` that begins with one.
+        self._prefixes = tuple(
+            config.sub_prefix for config, _ in entries if config.sub_prefix
+        )
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ProviderRegistry:
@@ -234,7 +268,7 @@ class ProviderRegistry:
 
         entries: list[tuple[ProviderConfig, IdentityProviderClient]] = []
         seen_ids: set[str] = set()
-        seen_issuers: set[str] = set()
+        seen_issuers: set[tuple[str, str, int | None, str]] = set()
         for index, item in enumerate(raw):
             try:
                 config = ProviderConfig.model_validate(item)
@@ -251,7 +285,7 @@ class ProviderRegistry:
             if config.id in seen_ids:
                 message = f"duplicate identity provider id {config.id!r}"
                 raise ProviderConfigError(message)
-            issuer = config.issuer.rstrip("/")
+            issuer = _issuer_key(config.issuer)
             if issuer in seen_issuers:
                 message = (
                     f"identity provider {config.id!r} repeats an issuer another "
@@ -266,6 +300,16 @@ class ProviderRegistry:
                 _provider_settings(settings, config, secret)
             )
             entries.append((config, client))
+        prefixes = [entry.sub_prefix for entry, _ in entries if entry.sub_prefix]
+        for first in prefixes:
+            for second in prefixes:
+                if first is not second and second.startswith(first):
+                    message = (
+                        f"sub_prefix {first!r} is a prefix of {second!r} (or equal): "
+                        f"prefixes must be distinct and none may start another, or two "
+                        f"providers could mint the same subject"
+                    )
+                    raise ProviderConfigError(message)
         return cls(entries)
 
     @property
@@ -289,7 +333,14 @@ class ProviderRegistry:
         """
         config = self._configs.get(provider_id)
         prefix = config.sub_prefix if config else None
-        return f"{prefix}{provider_subject}" if prefix else provider_subject
+        if prefix:
+            return f"{prefix}{provider_subject}"
+        if any(provider_subject.startswith(other) for other in self._prefixes):
+            # Minted as is, this would equal a prefixed provider's identity for another
+            # user: the prefix's isolation would be broken by a provider without one.
+            message = "the provider's subject begins with another provider's prefix"
+            raise SubjectCollisionError(message)
+        return provider_subject
 
     def configs(self) -> list[ProviderConfig]:
         return list(self._configs.values())

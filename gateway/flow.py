@@ -73,10 +73,11 @@ from gateway.core import (
 )
 from gateway.idp import Identity, IdentityProviderClient, IdentityProviderError
 from gateway.pages import STYLE_BLOCK
+from gateway.providers import SubjectCollisionError
 from gateway.runtime import Runtime
 from gateway.settings import Settings
 from gateway.state import FlowRecord, new_code_verifier, new_token_id
-from gateway.tokens import copied_claims
+from gateway.tokens import IssuanceError, copied_claims
 
 
 class FlowError(Exception):
@@ -230,6 +231,18 @@ async def complete_identity_leg(
         code=code,
         code_verifier=flow.idp_code_verifier or "",
     )
+    try:
+        runtime.providers.subject_for(
+            flow.provider_id or "", str(identity.claims.get("sub", ""))
+        )
+    except SubjectCollisionError as exc:
+        # Refused at the identity leg, before the flow holds the user's token: the subject
+        # would mint another provider's prefixed identity (see `subject_for`).
+        message = (
+            "the identity provider asserted a subject that begins with another "
+            "provider's prefix; the sign-in cannot be completed"
+        )
+        raise IdentityProviderError(message) from exc
     flow.identity_access_token = identity.access_token
     flow.identity_claims = identity.claims
     # The provider's session refresh token, carried server-side until the code grant seals
@@ -450,6 +463,16 @@ def issue_code_for_flow(runtime: Runtime, flow: FlowRecord) -> str:
         flow.identity_claims or {},
         runtime.providers.settings_for(flow.provider_id or ""),
     )
+    try:
+        subject = runtime.providers.subject_for(
+            flow.provider_id or "", str((flow.identity_claims or {}).get("sub", ""))
+        )
+    except SubjectCollisionError as exc:
+        message = (
+            "the identity provider asserted a subject that begins with another "
+            "provider's prefix, so no token can be minted for it"
+        )
+        raise IssuanceError(message, operator_facing=True) from exc
     code_id = new_token_id()
     if flow.identity_refresh_token is not None:
         runtime.pending_custody.put(code_id, flow.identity_refresh_token)
@@ -462,9 +485,7 @@ def issue_code_for_flow(runtime: Runtime, flow: FlowRecord) -> str:
             code_challenge_method=flow.code_challenge_method,
             resource=flow.resource,
             toolset=flow.toolset,
-            subject=runtime.providers.subject_for(
-                flow.provider_id or "", str((flow.identity_claims or {}).get("sub", ""))
-            ),
+            subject=subject,
             claims=claims,
             provider_id=flow.provider_id or "",
         ),
