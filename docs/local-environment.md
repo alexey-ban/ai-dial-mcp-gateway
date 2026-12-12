@@ -291,14 +291,16 @@ if you have nothing to set; the container will not start without it. It may hold
 workspace, and is never committed.
 
 **Rootless Podman.** Podman maps the host user to root inside a container, so the `node`
-user cannot write the host-owned checkout (`.env`, for one). Set
-`DEVCONTAINER_USERNS=keep-id` in the environment that starts the editor (for example
-`export DEVCONTAINER_USERNS=keep-id` in `~/.profile`, then log in again) to map the host
-user to the same uid in the workspace container. It applies to the `workspace` service
-only: the router shares its network namespace and the other services own files in their
-images, and both break under a user namespace applied to every container. Leave it unset
-for Docker, which rejects the value. A home volume created before the setting was added
-keeps its old ownership: re-own it once with `podman unshare chown -R 0:0 <volume path>`.
+user cannot write the host-owned checkout (`.env`, for one). Open the folder with the
+`ai-dial-mcp-gateway (podman)` configuration (`.devcontainer/podman/`) instead of the
+default. Its overlay sets `userns_mode: keep-id` on the `workspace` service only, mapping
+the host user to the same uid; the router shares the workspace's network namespace and the
+other services own files in their images, and both break under a user namespace applied to
+every container. Its initialize command also removes the router before a rebuild, because
+Podman will not remove the workspace container while the router still depends on it. A home
+volume created before the setting was added keeps its old ownership: re-own it once with
+`podman unshare chown -R 0:0 <volume path>`. Docker needs none of this and rejects the
+value.
 
 **Mounts.** `~/.agents` is mounted read-only (skills are installed on the host);
 `~/.claude` and `~/.claude.json` are read-write, because Claude Code keeps its sessions

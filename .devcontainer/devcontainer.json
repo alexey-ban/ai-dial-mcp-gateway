@@ -4,7 +4,6 @@
   "service": "workspace",
   "workspaceFolder": "/workspaces/ai-dial-mcp-gateway",
   "shutdownAction": "stopCompose",
-  "initializeCommand": "command -v podman >/dev/null && podman rm -f dial-mcp-gateway-test-router-1 >/dev/null 2>&1; true",
   "remoteUser": "node",
   "remoteEnv": { "SSH_AUTH_SOCK": null },
   "postCreateCommand": "bash .devcontainer/post-create.sh",

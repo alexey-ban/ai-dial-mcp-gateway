@@ -1,0 +1,33 @@
+{
+  "name": "ai-dial-mcp-gateway (podman)",
+  "dockerComposeFile": ["../../tests/core/docker-compose.yml", "../docker-compose.yml", "docker-compose.yml"],
+  "service": "workspace",
+  "workspaceFolder": "/workspaces/ai-dial-mcp-gateway",
+  "shutdownAction": "stopCompose",
+  "initializeCommand": "podman rm -f dial-mcp-gateway-test-router-1 >/dev/null 2>&1; true",
+  "remoteUser": "node",
+  "remoteEnv": { "SSH_AUTH_SOCK": null },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "scripts/core.sh up",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "charliermarsh.ruff",
+        "redhat.vscode-yaml",
+        "davidanson.vscode-markdownlint"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/dev-home/venv/bin/python",
+        "python.testing.pytestEnabled": true,
+        "python.testing.pytestArgs": ["tests"],
+        "[python]": {
+          "editor.defaultFormatter": "charliermarsh.ruff",
+          "editor.formatOnSave": true
+        }
+      }
+    }
+  }
+}
