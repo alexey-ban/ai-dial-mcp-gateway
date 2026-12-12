@@ -58,36 +58,22 @@ services:
 
   # A keyless MCP upstream for the application resource the tests register.
   mcp-fixture:
-    image: node:22-alpine
-    command:
-      - node
-      - -e
-      - |
-        const http = require("http");
-        http.createServer((req, res) => {
-          let body = "";
-          req.on("data", (c) => { body += c; });
-          req.on("end", () => {
-            let p = {};
-            try { p = JSON.parse(body || "{}"); } catch (e) { p = {}; }
-            let result = {};
-            if (p.method === "initialize") {
-              result = { protocolVersion: "2025-06-18", capabilities: { tools: {} },
-                serverInfo: { name: "mcp-fixture", version: "0.1.0" } };
-            } else if (p.method === "tools/list") {
-              result = { tools: [{ name: "echo", description: "Echo a value back",
-                inputSchema: { type: "object" } }] };
-            }
-            res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ jsonrpc: "2.0", id: p.id ?? null, result }));
-          });
-        }).listen(9000, "0.0.0.0");
+    image: python:${PYTHON_VERSION:-3.12.16}-slim
+    command: ["python", "/app/keyless_mcp_server.py"]
+    volumes:
+      - ./fixtures/keyless-mcp:/app:ro
     healthcheck:
       test:
         - CMD
-        - node
-        - -e
-        - require("http").request({host:"127.0.0.1",port:9000,path:"/mcp",method:"POST"},(r)=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1)).end("{}")
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              r = urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:9000/mcp", data=b"{}", method="POST"), timeout=2)
+              sys.exit(0 if r.status == 200 else 1)
+          except Exception:
+              sys.exit(1)
       interval: 5s
       timeout: 3s
       retries: 10
@@ -97,8 +83,8 @@ services:
   # signature, issuer and expiry against that realm's keys, and serves `initialize` and
   # `tools/list`. It reaches Keycloak by the same `keycloak` name Core does.
   mcp-oauth-fixture:
-    image: node:22-alpine
-    command: ["node", "/app/server.js"]
+    image: python:${PYTHON_VERSION:-3.12.16}-slim
+    command: ["python", "/app/oauth_mcp_server.py"]
     depends_on:
       keycloak: {condition: service_healthy}
     volumes:
@@ -106,9 +92,15 @@ services:
     healthcheck:
       test:
         - CMD
-        - node
-        - -e
-        - require("http").get({host:"127.0.0.1",port:9100,path:"/.well-known/oauth-protected-resource/mcp"},(r)=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1))
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              r = urllib.request.urlopen("http://127.0.0.1:9100/.well-known/oauth-protected-resource/mcp", timeout=2)
+              sys.exit(0 if r.status == 200 else 1)
+          except Exception:
+              sys.exit(1)
       interval: 5s
       timeout: 3s
       retries: 30

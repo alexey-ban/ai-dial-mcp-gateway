@@ -21,6 +21,51 @@ MUST build `test`.
 - **WHEN** the CI devcontainer configuration is read
 - **THEN** it names the same compose file and the `workspace` service, and builds the `test` target, which carries none of Claude Code, OpenSpec, Trivy, Gitleaks or `gh`
 
+### Requirement: Rootless Podman maps the host user into the workspace service only
+
+The workspace service's user namespace MUST come from the optional host environment
+variable `DEVCONTAINER_USERNS`, and MUST be left at the runtime's default when the variable
+is unset or empty. The setting MUST apply to the `workspace` service alone: the router
+shares the workspace's network namespace and the other services own files in their images,
+so a user namespace applied to every service breaks them. The documentation MUST name the
+variable, the value Podman users set (`keep-id`) and that Docker users leave it unset.
+
+#### Scenario: Unset leaves Docker unchanged
+
+- **WHEN** the compose configuration is rendered with `DEVCONTAINER_USERNS` unset
+- **THEN** the `workspace` service carries no user namespace setting beyond the default, and no other service carries one
+
+#### Scenario: The setting reaches only the workspace service
+
+- **WHEN** the compose configuration is rendered with `DEVCONTAINER_USERNS=keep-id`
+- **THEN** the `workspace` service's `userns_mode` is `keep-id`, and no other service has a `userns_mode`
+
+### Requirement: A Podman rebuild removes the router first
+
+Podman refuses to remove the workspace container while the router, which shares its network
+namespace, still exists. The developer's devcontainer MUST therefore run a host-side
+`initializeCommand` that removes the router container when `podman` is on the host's
+`PATH`, and MUST do nothing, and succeed, otherwise. The command MUST name the router by
+the name Compose derives from the stack's project name and the router's service name, and
+the compose file MUST keep that project name fixed so the derived name stays valid. The
+command MUST NOT remove any other container, and MUST NOT fail the container start.
+Compose recreates the router on start.
+
+#### Scenario: Docker host
+
+- **WHEN** the initialize command runs on a host with no `podman` on the `PATH`
+- **THEN** it removes nothing and exits 0
+
+#### Scenario: Podman host with an existing router
+
+- **WHEN** the initialize command runs on a Podman host where the router container exists
+- **THEN** the router is removed, no other container is touched, and the command exits 0
+
+#### Scenario: The named container matches the stack
+
+- **WHEN** the initialize command's container name is compared with the compose file's project `name` and the router service's name
+- **THEN** the container name is `<project name>-<router service name>-1`
+
 ## MODIFIED Requirements
 
 ### Requirement: The container has no route to a Docker daemon
@@ -39,6 +84,32 @@ is equivalent to root on the host, so anything that needs a daemon runs on the h
 
 - **WHEN** the committed `.devcontainer/devcontainer.json` and the compose files it names are read
 - **THEN** none carries a socket mount, `--privileged`, `--cap-add`, or a `privileged`, `capAdd` or `cap_add` property for the workspace service
+
+### Requirement: First-run setup leaves the checkout's git configuration unchanged
+
+The workspace is the host's own checkout, so its `.git/config` is shared with the host.
+The setup MUST NOT modify that file. The image has no SSH client, so the setup MUST make
+GitHub's SSH remote form reach GitHub over HTTPS through a container-global git rule
+instead: `url.https://github.com/.insteadOf git@github.com:`, written with
+`git config --global`. That rule lives in the container home's named volume and never in
+the checkout. The one exception is the CI configuration, which sets the environment
+variable `CI`: CI neither pushes nor pulls over SSH, so the setup MUST then write no git
+configuration at all, global or local, and no identity or credential helper.
+
+#### Scenario: The checkout's git configuration is byte-identical after setup
+
+- **WHEN** the setup runs on a checkout whose `origin` is `git@github.com:<org>/<repository>.git`
+- **THEN** `.git/config` is byte-identical before and after, and `git remote get-url origin` still prints the SSH form
+
+#### Scenario: The SSH remote resolves to HTTPS inside the container
+
+- **WHEN** a shell in the set-up container runs `git ls-remote --get-url origin` on that checkout, and `git config --global --get url.https://github.com/.insteadOf`
+- **THEN** the first prints `https://github.com/<org>/<repository>.git`, and the second prints `git@github.com:`
+
+#### Scenario: CI setup writes no git configuration
+
+- **WHEN** the setup runs with `CI` set and the global git configuration is compared before and after it
+- **THEN** the global git configuration is unchanged, and `.git/config` is byte-identical
 
 ### Requirement: The only host env-file is the developer's own, outside the workspace
 

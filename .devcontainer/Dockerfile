@@ -1,7 +1,8 @@
 # Development container, in two targets built from one base so a bump is made once:
 #
-#   test  what running the tests needs: Python, uv, Node, git, make and openssl. CI builds it.
-#   dev   test plus the developer tools: Claude Code, OpenSpec, Trivy, Gitleaks and gh.
+#   test  what running the tests needs: Python, uv, git, make and openssl. CI builds it.
+#   dev   test plus the developer tools: Node (Claude Code and OpenSpec are npm packages),
+#         Claude Code, OpenSpec, Trivy, Gitleaks and gh.
 #
 # The image carries no credential and no project configuration; local values come from the
 # gitignored `.env`.
@@ -17,7 +18,8 @@ ARG UV_VERSION=0.13.14
 ARG CLAUDE_CODE_VERSION=2.1.341
 ARG OPENSPEC_VERSION=2.3.0
 
-# Node is copied from the official image, so the toolchain needs no Node package repo.
+# Node is copied from the official image, so the toolchain needs no Node package repo. Only
+# the `dev` target uses it.
 FROM node:${NODE_VERSION}-slim AS node
 
 # Trivy runs directly for the filesystem and config scan gates. The container mounts no
@@ -32,13 +34,8 @@ ARG UV_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git jq make openssl libatomic1 \
+    ca-certificates curl git jq make openssl \
     && rm -rf /var/lib/apt/lists/*
-
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 RUN pip install --no-cache-dir "uv==${UV_VERSION}"
 
@@ -62,8 +59,13 @@ ARG OPENSPEC_VERSION
 USER root
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gnupg unzip sudo less \
+    gnupg unzip sudo less libatomic1 \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 RUN npm install -g \
     "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \

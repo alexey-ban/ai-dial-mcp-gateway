@@ -40,8 +40,8 @@ JWKS URL is `http://workspace:8091/...`, the one `aidial.*` value that changes. 
 has no health probe because it proxies to a gateway that does not run until the tests start
 it.
 
-**Two image targets, one Dockerfile.** `test` carries Python, uv, Node (for the fixture's
-own checks), git, make and openssl; `dev` adds Claude Code, OpenSpec, Trivy, Gitleaks, `gh`
+**Two image targets, one Dockerfile.** `test` carries Python, uv, git, make and openssl;
+`dev` adds Node (the npm-installed Claude Code and OpenSpec need it), Trivy, Gitleaks, `gh`
 and sudo on top. CI builds `test`, so it does not download developer tools.
 
 **`core.sh up` bootstraps a running stack.** Its duties, seeding `.env` (the identity
@@ -58,6 +58,41 @@ with the `test` target, then runs `core.sh up` and `pytest -m core` in it. This 
 third-party action pinned by commit SHA; the alternative, plain compose commands, avoids it
 but repeats the wiring.
 
+**Podman is supported by narrow, optional settings.** Rootless Podman maps the host user to
+root in a container, so `node` cannot write the host-owned checkout. `DEVCONTAINER_USERNS`
+(`keep-id` for Podman, unset for Docker) sets `userns_mode` on the `workspace` service only:
+the router shares its network namespace and the other services own files in their images, so
+a stack-wide setting breaks them. Podman also refuses to remove the workspace container
+while the router exists, so a host-side `initializeCommand` removes the router first when
+`podman` is present; Compose recreates it. The command names the router as
+`dial-mcp-gateway-test-router-1`, derived from the compose project `name` and the service
+name, so the spec requires the project name to stay fixed. It ends in `; true`, so a
+missing container never blocks a start. Alternatives: a stack-wide user namespace (breaks
+the router and the other services), dropping the shared namespace (loses the pod shape).
+The overlay's `localhost/` image name keeps the image name stable across Docker and Podman
+and needs no spec text.
+
+**CI skips the git setup.** The CI configuration sets `CI`, and `post-create.sh` then skips
+the git identity, GitHub access and the SSH-to-HTTPS rule: a CI run neither pushes nor pulls
+over SSH. The developer's devcontainer is unchanged.
+
+**The fixtures are Python, standard library only.** Both MCP fixtures in the test stack (the
+keyless one and the OAuth-protected one) are plain Python scripts that run from the repository
+on the stock `python:<release>-slim` image, so the stack has no Node and the fixtures need no
+install step or image of their own. The OAuth-protected fixture verifies the RS256 signature
+itself: it checks `pow(signature, e, n)` against the whole expected PKCS#1 v1.5 encoding of
+the token's SHA-256 digest (it re-encodes and compares, never parses the padding), then the
+issuer and expiry, and accepts only `alg: RS256`. Its unit test, which runs in `make test`,
+cross-checks the verifier against PyJWT, a project dependency: tokens PyJWT signs must pass,
+and tampered, wrong-issuer, expired and `alg: none` tokens must fail. The compose files cannot
+read the Dockerfile's `PYTHON_VERSION`, so the stack names the full release through a variable
+with that release as its default (`${PYTHON_VERSION:-<release>}`); a bump is one change in the
+Dockerfile and one default. Alternatives: PyJWT inside the fixture (a separate container has
+no access to the workspace's virtualenv, so it needs an install at start or its own image),
+asking Keycloak to introspect the token (the fixture then checks neither issuer nor expiry
+itself, and introspection needs client credentials). The root `docker-compose.yml` is out of
+scope.
+
 **Tests own their resources and the gateway process.** A session fixture starts the gateway
 from the working tree and waits on it through the router; the toolset is registered by an
 idempotent fixture. Both logins are driven with `httpx` over HTTP, so no browser is needed.
@@ -69,6 +104,9 @@ idempotent fixture. Both logins are driven with `httpx` over HTTP, so no browser
 - [A fixed Keycloak administrator password in the repository] → it is a labelled test
   value for a throwaway stack; ports bind loopback by default.
 - [Keycloak's registration policies differ by version] → the image is pinned.
+- [The Podman router name is derived, so renaming the project or the service breaks the rebuild silently] → the spec ties the command to the fixed project name; verify the name when either changes.
+- [The compose default and the Dockerfile's Python release can drift apart] → both are named in one task's check; a bump touches both.
+- [A hand-written RSA verification could accept a token it should refuse] → the fixture is test-only, compares the whole expected encoding, and its unit test cross-checks it against PyJWT on valid and invalid tokens.
 - [Login page markup changes break the scraper] → the helper fails naming the page's path.
 - [The action's pin goes stale] → bumped as any pinned action is.
 
@@ -79,6 +117,5 @@ Developers rebuild the devcontainer once ("Rebuild Container"); the old host-run
 
 ## Open Questions
 
-- Whether the editor's start command should run `core.sh up` automatically or leave it to
-  the developer is a convenience choice; this change runs it automatically and it can be
-  dropped without touching the specs.
+None. `core.sh up` runs automatically as the editor's start command; dropping it needs no
+spec change.
