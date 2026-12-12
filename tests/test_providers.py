@@ -499,3 +499,69 @@ def test_an_inline_secret_in_an_environment_entry_is_refused_by_name(
 
     assert "do-not-echo" not in str(excinfo.value)
     assert "client_secret" in str(excinfo.value)
+
+
+def test_a_process_inline_value_beats_a_nested_value_in_the_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = env_secret(tmp_path, "a")
+    env_file = tmp_path / "providers.env"
+    env_file.write_text(
+        f"IDP_PROVIDERS__a__ISSUER={ISSUER_B}\nIDP_PROVIDERS__a__CLIENT_ID=from-file\n",
+        encoding="utf-8",
+    )
+    clear_idp_env(monkeypatch)
+    monkeypatch.setenv(
+        "IDP_PROVIDERS",
+        json.dumps(
+            {
+                "a": {
+                    "issuer": ISSUER_A,
+                    "client_secret_file": secret,
+                    "sso_session_max_seconds": IDP_LIFESPAN_SECONDS,
+                }
+            }
+        ),
+    )
+
+    settings = Settings(
+        _env_file=str(env_file),
+        roles_source_path="roles",
+        gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+    )
+
+    assert settings.idp_providers["a"]["issuer"] == ISSUER_A
+    assert settings.idp_providers["a"]["client_id"] == "from-file"
+
+
+def test_inline_ids_that_differ_only_in_case_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_idp_env(monkeypatch)
+    monkeypatch.setenv(
+        "IDP_PROVIDERS",
+        json.dumps({"Prod": {"issuer": ISSUER_A}, "prod": {"issuer": ISSUER_B}}),
+    )
+
+    with pytest.raises(ValueError, match="differ only in case"):
+        Settings(
+            _env_file=None,
+            roles_source_path="roles",
+            gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+        )
+
+
+def test_a_disabled_providers_prefix_still_guards_the_subject_space(
+    tmp_path: Path,
+) -> None:
+    settings = settings_without_legacy(
+        tmp_path,
+        [
+            entry(tmp_path, "a", ISSUER_A, sub_prefix="corp:", enabled=False),
+            entry(tmp_path, "b", ISSUER_B),
+        ],
+    )
+    registry = ProviderRegistry.from_settings(settings)
+
+    with pytest.raises(SubjectCollisionError):
+        registry.subject_for("b", "corp:alice")

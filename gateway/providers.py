@@ -215,7 +215,9 @@ class ProviderRegistry:
     """The configured providers, keyed by opaque id, built once at startup."""
 
     def __init__(
-        self, entries: list[tuple[ProviderConfig, IdentityProviderClient]]
+        self,
+        entries: list[tuple[ProviderConfig, IdentityProviderClient]],
+        prefixes: tuple[str, ...] | None = None,
     ) -> None:
         if not entries:
             message = "at least one identity provider must be configured"
@@ -224,8 +226,11 @@ class ProviderRegistry:
         self._clients = {config.id: client for config, client in entries}
         # Every configured prefix, for the mint-time check that a provider without that
         # prefix cannot assert a `sub` that begins with one.
-        self._prefixes = tuple(
-            config.sub_prefix for config, _ in entries if config.sub_prefix
+        # A disabled provider's prefix still counts: its users' minted subjects exist.
+        self._prefixes = (
+            prefixes
+            if prefixes is not None
+            else tuple(config.sub_prefix for config, _ in entries if config.sub_prefix)
         )
 
     @classmethod
@@ -239,7 +244,7 @@ class ProviderRegistry:
             # Environment entries carry their id as the key and are listed by id, so the
             # chooser's order does not depend on the order the environment happens to hold.
             raw = [
-                {"id": provider_id, **members}
+                {**members, "id": provider_id}
                 for provider_id, members in sorted(settings.idp_providers.items())
             ]
             return cls._from_raw(settings, raw, "IDP_PROVIDERS")
@@ -284,6 +289,7 @@ class ProviderRegistry:
         entries: list[tuple[ProviderConfig, IdentityProviderClient]] = []
         seen_ids: set[str] = set()
         seen_issuers: set[tuple[str, str, int | None, str]] = set()
+        declared: list[str] = []
         for index, item in enumerate(raw):
             try:
                 config = ProviderConfig.model_validate(item)
@@ -314,15 +320,16 @@ class ProviderRegistry:
                 raise ProviderConfigError(message)
             seen_ids.add(config.id)
             seen_issuers.add(issuer)
+            if config.sub_prefix:
+                declared.append(config.sub_prefix)
             if not config.enabled:
                 continue
             client = IdentityProviderClient(
                 _provider_settings(settings, config, secret)
             )
             entries.append((config, client))
-        prefixes = [entry.sub_prefix for entry, _ in entries if entry.sub_prefix]
-        for i, first in enumerate(prefixes):
-            for j, second in enumerate(prefixes):
+        for i, first in enumerate(declared):
+            for j, second in enumerate(declared):
                 if i != j and second.startswith(first):
                     message = (
                         f"sub_prefix {first!r} is a prefix of {second!r} (or equal): "
@@ -330,7 +337,7 @@ class ProviderRegistry:
                         f"providers could mint the same subject"
                     )
                     raise ProviderConfigError(message)
-        return cls(entries)
+        return cls(entries, tuple(declared))
 
     @property
     def ids(self) -> tuple[str, ...]:

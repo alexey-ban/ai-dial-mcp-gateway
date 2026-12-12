@@ -377,13 +377,12 @@ class _ProviderEntriesSource(PydanticBaseSettingsSource):
     def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
         return None, field_name, False
 
-    def __call__(self) -> dict[str, Any]:
-        merged: dict[str, str] = {
-            **getattr(self._dotenv_source, "env_vars", {}),
-            **getattr(self._env_source, "env_vars", {}),
-        }
-        entries: dict[str, dict[str, Any]] = {}
-        inline = merged.get("idp_providers")
+    @staticmethod
+    def _apply(
+        entries: dict[str, dict[str, Any]], variables: dict[str, str | None]
+    ) -> None:
+        """Merge one source's inline JSON and nested variables into `entries`."""
+        inline = variables.get("idp_providers")
         if inline and inline.strip():
             try:
                 document = json.loads(inline)
@@ -395,9 +394,15 @@ class _ProviderEntriesSource(PydanticBaseSettingsSource):
             ):
                 message = "IDP_PROVIDERS must be a JSON object of provider objects keyed by id"
                 raise ValueError(message)
+            seen: set[str] = set()
             for provider_id, members in document.items():
-                entries[str(provider_id).lower()] = dict(members)
-        for name, value in merged.items():
+                key = str(provider_id).lower()
+                if key in seen:
+                    message = "IDP_PROVIDERS holds two ids that differ only in case"
+                    raise ValueError(message)
+                seen.add(key)
+                entries.setdefault(key, {}).update(members)
+        for name, value in variables.items():
             if not name.startswith("idp_providers__"):
                 continue
             parts = name.split("__")
@@ -407,6 +412,16 @@ class _ProviderEntriesSource(PydanticBaseSettingsSource):
                 )
                 raise ValueError(message)
             entries.setdefault(parts[1], {})[parts[2]] = value
+
+    def __call__(self) -> dict[str, Any]:
+        entries: dict[str, dict[str, Any]] = {}
+        # The env file is applied first and the process environment over it, member by
+        # member, so a stale file value never beats the process environment.
+        for variables in (
+            getattr(self._dotenv_source, "env_vars", {}),
+            getattr(self._env_source, "env_vars", {}),
+        ):
+            self._apply(entries, variables)
         return {"idp_providers": entries} if entries else {}
 
 
@@ -432,9 +447,9 @@ class Settings(BaseSettings):
         # every deployment value. Refusals below name the setting they refused, so the
         # input repr adds nothing an operator needs.
         hide_input_in_errors=True,
-        # `idp_providers` carries an alias so the library's own environment source never
-        # reads it (`_ProviderEntriesSource` does); the name still works as a constructor
-        # keyword.
+        # `idp_providers` carries an alias so the library's own environment source reads a
+        # different variable name than `IDP_PROVIDERS` (`_ProviderEntriesSource` reads that
+        # one); the field name still works as a constructor keyword.
         populate_by_name=True,
     )
 

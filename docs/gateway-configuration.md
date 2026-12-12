@@ -786,7 +786,7 @@ invalid inline JSON, is refused by name and never echoed.
 | `authorization_endpoint`, `token_endpoint`, `jwks_uri` | no | The direct endpoint trio: all three or none. |
 | `roles_source_path` | no | This provider's roles claim path; defaults to `ROLES_SOURCE_PATH`. |
 | `sub_prefix` | no | See below. 1-32 characters of letters, digits, `.`, `_`, `:` or `-`. Prefixes must be distinct and none may start another. |
-| `enabled` | no | `false` keeps the entry (its id and issuer still count for uniqueness) but offers no sign-in through it and refuses its refresh tokens. |
+| `enabled` | no | `false` keeps the entry (its id, issuer and `sub_prefix` still count for uniqueness and collision checks) but offers no sign-in through it and refuses its refresh tokens. |
 
 **Selection.** `/dial/authorize` accepts an optional `idp` parameter naming a provider id.
 An id the registry does not serve is refused as `invalid_request`, with no fallback to
