@@ -22,7 +22,7 @@ user. Every secret-shaped value in its export MUST be a fake carrying a `TEST-ON
 #### Scenario: A registered client can request every scope the realm advertises
 
 - **WHEN** Core registers a client at the `upstream` realm and the gateway's authorization request carries the realm's whole `scopes_supported`, which Core copies into the toolset's public settings and a registration cannot override
-- **THEN** the realm accepts the request: each advertised scope is assigned to the client by default or as optional, so no `invalid_scope` answer is returned
+- **THEN** the realm accepts the request: each advertised scope is assigned to the client by default or as optional, so no `invalid_scope` answer is returned, and `scripts/provision_upstream_realm.py` makes the two scopes Keycloak lists but assigns to no client (`service_account`, `kc-admin-api`) default-optional, changing nothing on a second run
 
 #### Scenario: The seeded user can grant an offline token
 
@@ -83,11 +83,11 @@ public port. The gateway's own port MUST NOT be published to the host.
 
 ### Requirement: `up` bootstraps a running stack
 
-`scripts/core.sh up` MUST wait for Core and the `dial` realm to answer, write into the
-gitignored `.env` the values the stack determines where they are missing or placeholders
-(the identity-provider profile, the Keycloak administrator credential, a gateway client
-secret, signing key and custody key), run `scripts/provision_keycloak.py`, and be safe to
-repeat. It MUST NOT print a secret or overwrite a value the operator has set, and MUST NOT
+`scripts/core.sh up` MUST wait for Core and the `dial` and `upstream` realms to answer,
+write into the gitignored `.env` the values the stack determines where they are missing or
+placeholders (the identity-provider profile, the Keycloak administrator credential, a
+gateway client secret, signing key and custody key), run `scripts/provision_keycloak.py`
+and `scripts/provision_upstream_realm.py`, and be safe to repeat. It MUST NOT print a secret or overwrite a value the operator has set, and MUST NOT
 require a container engine.
 
 #### Scenario: Operator values survive

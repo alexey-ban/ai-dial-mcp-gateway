@@ -3,15 +3,6 @@
   "enabled": true,
   "sslRequired": "none",
   "registrationAllowed": false,
-  "defaultOptionalClientScopes": [
-    "address",
-    "phone",
-    "offline_access",
-    "microprofile-jwt",
-    "organization",
-    "service_account",
-    "kc-admin-api"
-  ],
   "components": {
     "org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy": [
       {

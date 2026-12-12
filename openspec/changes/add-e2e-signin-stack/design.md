@@ -98,11 +98,12 @@ the registration and the realm. Core resolves a stored toolset through deploymen
 by its resource path and refuses one in the `platform` bucket under that id, even to its admin
 author, so the test registers and addresses the toolset in the `public` bucket, as the
 gateway's own tests do. Core copies the upstream realm's whole `scopes_supported` into the
-toolset's public settings and rejects a registration that sets it, so the realm itself assigns
-every scope it advertises to the clients Core registers (the two Keycloak lists but assigns to
-no client, `service_account` and `kc-admin-api`, as default-optional scopes). The gateway's
-authorization request includes `offline_access`, so the seeded user holds that realm role.
-All three are declared in the committed realm export or the test; none is a manual step.
+toolset's public settings and rejects a registration that sets it, so the realm must assign
+every scope it advertises to the clients Core registers: the bootstrap makes the two Keycloak
+lists but assigns to no client, `service_account` and `kc-admin-api`, default-optional realm
+scopes through the admin API (declaring them in the realm export does not work: the import
+ignores the list for them). The gateway's authorization request includes `offline_access`, so
+the realm export gives the seeded user that realm role. None is a manual step.
 
 **Core's log reaches the workspace through a volume, not an engine.** The development
 container has no container-engine socket, so the engine's log reader is unavailable to it, and
@@ -125,7 +126,7 @@ idempotent fixture. Both logins are driven with `httpx` over HTTP, so no browser
 - [A fixed Keycloak administrator password in the repository] → it is a labelled test
   value for a throwaway stack; ports bind loopback by default.
 - [Keycloak's registration policies differ by version] → the image is pinned.
-- [A declared default-optional scope list is resolved at import, and the two extra scope names exist only in recent Keycloak releases] → the first fresh stack is the check (task 1.4); the image pin makes it repeatable.
+- [The two extra scope names exist only in recent Keycloak releases] → the script skips a scope the realm lacks and the image is pinned.
 - [The Podman router name is derived, so renaming the project or the service breaks the rebuild silently] → the spec ties the command to the fixed project name; verify the name when either changes.
 - [The compose default and the Dockerfile's Python release can drift apart] → both are named in one task's check; a bump touches both.
 - [A hand-written RSA verification could accept a token it should refuse] → the fixture is test-only, compares the whole expected encoding, and its unit test cross-checks it against PyJWT on valid and invalid tokens.

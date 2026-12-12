@@ -138,9 +138,11 @@ case "${1:-}" in
     [ -e "$root/.env" ] || cp "$root/.env.example" "$root/.env"
     wait_for "${core_url}/health" "Core"
     wait_for "${keycloak_url}/realms/dial" "Keycloak"
+    wait_for "${keycloak_url}/realms/upstream" "the upstream realm"
     echo "Core and Keycloak are healthy"
     seed_stack_env
     PYTHONUTF8=1 python3 "$root/scripts/provision_keycloak.py"
+    PYTHONUTF8=1 python3 "$root/scripts/provision_upstream_realm.py"
     echo
     echo "Put this line in .env to join the gateway's compose project to this stack:"
     echo "DIAL_COMPOSE_NETWORK=${network}"
