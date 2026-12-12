@@ -31,10 +31,15 @@ See proposal.md for motivation.
    The registry maps id to client and is built once at startup. Alternative: keep one client
    and swap its settings per request; rejected, because shared discovery and JWKS caches
    would cross provider boundaries.
-2. **Providers file plus legacy mapping.** `IDP_PROVIDERS_FILE` (YAML or JSON) lists entries;
-   the existing `IDP_*` variables synthesise one `default` entry. Both set is a startup error.
-   Secrets are file references only. Alternative: numbered env vars; rejected as unwieldy
-   for per-provider claim paths.
+2. **Providers file, env entries, plus legacy mapping.** `IDP_PROVIDERS_FILE` (JSON) lists
+   entries; the existing `IDP_*` variables synthesise one `default` entry. The same entries can
+   come from `IDP_PROVIDERS__<id>__<FIELD>` variables or one inline `IDP_PROVIDERS` JSON
+   object, read by a small settings source that merges the process environment over the env
+   file. pydantic-settings' own nested parsing was rejected: it fails on the blank values
+   compose passes for unset settings and ignores nested keys in the env file once the field
+   is marked not to decode. All spellings feed one validation pipeline; env entries are
+   listed in alphabetical order of id, the file keeps its own order, and using more than one
+   source is a startup error. Secrets are file references only.
 3. **Provider id bound into the flow, the code and the refresh token.** The provider id is
    stored on the flow record, copied into the gateway code's bindings, and carried as a signed
    member of the refresh token (omitted for the `default` provider, so single-provider tokens

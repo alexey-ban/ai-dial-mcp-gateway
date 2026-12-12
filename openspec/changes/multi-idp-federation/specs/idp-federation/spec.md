@@ -12,8 +12,8 @@ the chooser, per-provider binding of sign-in state, and subject handling.
 
 The gateway MUST accept its identity providers as a registry of entries, each with a unique
 id, issuer, client id, client-secret file reference, scopes, PKCE toggle, roles claim path and
-display name. The existing single-provider settings MUST define one implicit provider with id
-`default`.
+display name. The entries come from a providers file or from environment variables, and the
+existing single-provider settings MUST define one implicit provider with id `default`.
 
 #### Scenario: Legacy settings define the default provider
 - **WHEN** only the single-provider settings are configured
@@ -21,6 +21,14 @@ display name. The existing single-provider settings MUST define one implicit pro
 
 #### Scenario: Both spellings are refused
 - **WHEN** the single-provider settings and a providers file are both configured
+- **THEN** startup fails with an error naming the conflict
+
+#### Scenario: Providers from environment variables
+- **WHEN** provider entries are given as `IDP_PROVIDERS__<id>__<FIELD>` variables, or as one `IDP_PROVIDERS` variable holding a JSON object keyed by provider id
+- **THEN** the registry holds one provider per id, validated exactly as a providers file entry is, and listed in alphabetical order of id
+
+#### Scenario: Environment entries are not mixed with another source
+- **WHEN** provider entries come from environment variables and a providers file is also configured, or the single-provider settings are also set
 - **THEN** startup fails with an error naming the conflict
 
 #### Scenario: Duplicate ids or issuers are refused

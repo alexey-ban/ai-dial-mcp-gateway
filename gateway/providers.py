@@ -230,9 +230,19 @@ class ProviderRegistry:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ProviderRegistry:
-        """Build the registry from the providers file, or the one implicit default."""
+        """Build the registry from the providers file, the env entries, or the one default."""
         if settings.idp_providers_file:
-            return cls._from_file(settings)
+            return cls._from_raw(
+                settings, cls._read_file(settings), "idp_providers_file"
+            )
+        if settings.idp_providers:
+            # Environment entries carry their id as the key and are listed by id, so the
+            # chooser's order does not depend on the order the environment happens to hold.
+            raw = [
+                {"id": provider_id, **members}
+                for provider_id, members in sorted(settings.idp_providers.items())
+            ]
+            return cls._from_raw(settings, raw, "IDP_PROVIDERS")
         config = ProviderConfig(
             id=DEFAULT_PROVIDER_ID,
             issuer=settings.idp_issuer,
@@ -247,8 +257,8 @@ class ProviderRegistry:
         )
         return cls([(config, IdentityProviderClient(settings))])
 
-    @classmethod
-    def _from_file(cls, settings: Settings) -> ProviderRegistry:
+    @staticmethod
+    def _read_file(settings: Settings) -> list[Any]:
         path = settings.idp_providers_file or ""
         try:
             document = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -265,7 +275,12 @@ class ProviderRegistry:
                 f"'providers' list"
             )
             raise ProviderConfigError(message)
+        return raw
 
+    @classmethod
+    def _from_raw(
+        cls, settings: Settings, raw: list[Any], source: str
+    ) -> ProviderRegistry:
         entries: list[tuple[ProviderConfig, IdentityProviderClient]] = []
         seen_ids: set[str] = set()
         seen_issuers: set[tuple[str, str, int | None, str]] = set()
@@ -279,7 +294,12 @@ class ProviderRegistry:
                     f"{'.'.join(str(p) for p in e['loc'])}: {e['type']}"
                     for e in exc.errors()
                 )
-                message = f"idp_providers_file entry {index} is invalid ({problems})"
+                label = (
+                    item.get("id")
+                    if isinstance(item, dict) and item.get("id")
+                    else index
+                )
+                message = f"{source} entry {label} is invalid ({problems})"
                 raise ProviderConfigError(message) from None
             secret = _validate(config, settings)
             if config.id in seen_ids:
@@ -301,9 +321,9 @@ class ProviderRegistry:
             )
             entries.append((config, client))
         prefixes = [entry.sub_prefix for entry, _ in entries if entry.sub_prefix]
-        for first in prefixes:
-            for second in prefixes:
-                if first is not second and second.startswith(first):
+        for i, first in enumerate(prefixes):
+            for j, second in enumerate(prefixes):
+                if i != j and second.startswith(first):
                     message = (
                         f"sub_prefix {first!r} is a prefix of {second!r} (or equal): "
                         f"prefixes must be distinct and none may start another, or two "

@@ -12,7 +12,8 @@ pinned issuer and its keys.
 
 - A provider registry: several OIDC identity providers configured side by side, each with its
   own id, issuer, client, secret reference, scopes, PKCE toggle, roles claim path and display
-  name. Providers come from a file (`IDP_PROVIDERS_FILE`, YAML or JSON). The existing `IDP_*`
+  name. Providers come from a JSON file (`IDP_PROVIDERS_FILE`) or from environment variables
+  (`IDP_PROVIDERS__<id>__<FIELD>`, or one inline `IDP_PROVIDERS` JSON object). The existing `IDP_*`
   environment variables remain and define one implicit provider with id `default`; setting
   both spellings is a startup error, as are duplicate provider ids and duplicate issuers.
 - `/authorize` accepts an optional opaque `idp` hint (a configured provider id, never a URL).

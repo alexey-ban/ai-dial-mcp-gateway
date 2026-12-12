@@ -7,7 +7,6 @@ every contributor without the stack) never touches the network. Start the stack 
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -173,11 +172,11 @@ def _env_file_values(path: Path) -> dict[str, str]:
 
 def _workdir_env(workdir: Path) -> str:
     """The gateway's env file for the run: the repo's `.env` minus the single-provider
-    settings, plus a providers file naming both realms.
+    settings, plus environment entries naming both realms.
 
     The gateway reads `.env` from its working directory, so it runs from a scratch directory
-    holding this file. The single-provider `IDP_*` values are replaced by `IDP_PROVIDERS_FILE`
-    (the two spellings cannot be mixed); the first provider carries the same values the
+    holding this file. The single-provider `IDP_*` values are replaced by the provider entries
+    (the spellings cannot be mixed); the first provider carries the same values the
     single-provider configuration did, so it is the stack's own gateway client unchanged.
     """
     source = REPO_ROOT / ".env"
@@ -189,37 +188,37 @@ def _workdir_env(workdir: Path) -> str:
     first_backchannel = values.get("IDP_BACKCHANNEL_BASE_URL", KEYCLOAK_URL)
     session_bound = int(values.get("IDP_SSO_SESSION_MAX_SECONDS", "86400"))
     providers = {
-        "providers": [
-            {
-                "id": FIRST_PROVIDER,
-                "display_name": "First realm",
-                "issuer": values["IDP_ISSUER"],
-                "backchannel_base_url": first_backchannel,
-                "client_id": values.get("IDP_CLIENT_ID", "dial-mcp-proxy"),
-                "client_secret_file": str(first_secret),
-                "client_scopes": values.get("IDP_CLIENT_SCOPES", "profile,email"),
-                "sso_session_max_seconds": session_bound,
-            },
-            {
-                "id": SECOND_PROVIDER,
-                "display_name": "Second realm",
-                "issuer": f"{KEYCLOAK_URL}/realms/dial2",
-                "backchannel_base_url": KEYCLOAK_URL,
-                "client_id": SECOND_CLIENT_ID,
-                "client_secret_file": str(second_secret),
-                "client_scopes": "profile,email",
-                "sso_session_max_seconds": session_bound,
-            },
-        ]
+        FIRST_PROVIDER: {
+            "display_name": "First realm",
+            "issuer": values["IDP_ISSUER"],
+            "backchannel_base_url": first_backchannel,
+            "client_id": values.get("IDP_CLIENT_ID", "dial-mcp-proxy"),
+            "client_secret_file": str(first_secret),
+            "client_scopes": values.get("IDP_CLIENT_SCOPES", "profile,email"),
+            "sso_session_max_seconds": session_bound,
+        },
+        SECOND_PROVIDER: {
+            "display_name": "Second realm",
+            "issuer": f"{KEYCLOAK_URL}/realms/dial2",
+            "backchannel_base_url": KEYCLOAK_URL,
+            "client_id": SECOND_CLIENT_ID,
+            "client_secret_file": str(second_secret),
+            "client_scopes": "profile,email",
+            "sso_session_max_seconds": session_bound,
+        },
     }
-    providers_path = workdir / "providers.json"
-    providers_path.write_text(json.dumps(providers), encoding="utf-8")
     kept = [
         line
         for line in source.read_text(encoding="utf-8").splitlines()
         if not line.strip().startswith("IDP_")
     ]
-    kept.append(f"IDP_PROVIDERS_FILE={providers_path}")
+    # The providers are given as environment entries (IDP_PROVIDERS__<id>__<FIELD>), the
+    # form a compose or Kubernetes deployment uses, so the whole core suite exercises it.
+    kept.extend(
+        f'IDP_PROVIDERS__{provider_id}__{member.upper()}="{value}"'
+        for provider_id, members in providers.items()
+        for member, value in members.items()
+    )
     return "\n".join(kept) + "\n"
 
 

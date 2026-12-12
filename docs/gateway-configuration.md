@@ -716,7 +716,7 @@ contract](pod-contract.md) states the deployment-facing configuration it rides o
 ### Several identity providers
 
 One gateway can front several OIDC providers side by side. Set `IDP_PROVIDERS_FILE` to the
-path of a JSON file and **unset the single-provider `IDP_*` settings**: configuring both
+path of a JSON file (or use the environment form below) and **unset the single-provider `IDP_*` settings**: configuring both
 spellings is a startup error naming the settings in the way. Without the file, the `IDP_*`
 settings define one implicit provider with the id `default`, and nothing below applies.
 
@@ -746,6 +746,34 @@ settings define one implicit provider with the id `default`, and nothing below a
   ]
 }
 ```
+
+The same entries can be given **as environment variables instead of a file**, one variable per
+member, `IDP_PROVIDERS__<id>__<FIELD>` (the id and field names are case-insensitive; the id is
+lowercase in the registry), or as one inline JSON object keyed by id:
+
+```
+IDP_PROVIDERS__workforce__ISSUER=https://<workforce-issuer>/
+IDP_PROVIDERS__workforce__CLIENT_ID=<client-id>
+IDP_PROVIDERS__workforce__CLIENT_SECRET_FILE=/run/secrets/<workforce-secret>
+IDP_PROVIDERS__workforce__SSO_SESSION_MAX_SECONDS=28800
+IDP_PROVIDERS__workforce__DISPLAY_NAME=Company sign-in
+IDP_PROVIDERS__customers__ISSUER=https://<customer-issuer>/
+IDP_PROVIDERS__customers__CLIENT_ID=<client-id>
+IDP_PROVIDERS__customers__CLIENT_SECRET_FILE=/run/secrets/<customer-secret>
+IDP_PROVIDERS__customers__SSO_SESSION_MAX_SECONDS=28800
+```
+
+```
+IDP_PROVIDERS={"workforce": {"issuer": "https://<workforce-issuer>/", "client_id": "<client-id>", "client_secret_file": "/run/secrets/<workforce-secret>", "sso_session_max_seconds": 28800}}
+```
+
+The members and the validation are exactly the file's (the table below), and values are read as
+text, so `PKCE_ENABLED=false` and `SSO_SESSION_MAX_SECONDS=28800` work. The process
+environment wins over the env file member by member, and the two forms can be mixed per id.
+Entries from the environment are listed (in the chooser) in alphabetical order of id. The
+file, the environment entries and the single-provider `IDP_*` settings are alternatives:
+configuring more than one is a startup error. A variable that does not match the pattern, or
+invalid inline JSON, is refused by name and never echoed.
 
 | Member | Required | Meaning |
 |---|---|---|

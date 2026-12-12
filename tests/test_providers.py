@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -281,3 +282,220 @@ def test_duplicate_issuers_are_found_across_spellings(
 
     with pytest.raises(ProviderConfigError, match="issuer"):
         ProviderRegistry.from_settings(settings)
+
+
+# ----------------------------------------------------------- entries from the environment
+
+
+def env_secret(tmp_path: Path, pid: str) -> str:
+    return write_secret(tmp_path, f"env-secret-{pid}")
+
+
+def env_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **init: object
+) -> Settings:
+    """Settings built from the process environment alone, with the env file switched off."""
+    return Settings(
+        _env_file=None,
+        roles_source_path="roles",
+        gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+        **init,  # type: ignore[arg-type]
+    )
+
+
+def clear_idp_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in list(os.environ):
+        if name.upper().startswith("IDP_"):
+            monkeypatch.delenv(name)
+
+
+def set_provider_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pid: str, issuer: str, **more: str
+) -> None:
+    prefix = f"IDP_PROVIDERS__{pid}__"
+    monkeypatch.setenv(prefix + "ISSUER", issuer)
+    monkeypatch.setenv(prefix + "CLIENT_ID", f"client-{pid}")
+    monkeypatch.setenv(prefix + "CLIENT_SECRET_FILE", env_secret(tmp_path, pid))
+    monkeypatch.setenv(prefix + "SSO_SESSION_MAX_SECONDS", str(IDP_LIFESPAN_SECONDS))
+    for field, value in more.items():
+        monkeypatch.setenv(prefix + field.upper(), value)
+
+
+def test_providers_come_from_nested_environment_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in list(os.environ):
+        if name.upper().startswith("IDP_"):
+            monkeypatch.delenv(name)
+    set_provider_env(monkeypatch, tmp_path, "zeta", ISSUER_B, PKCE_ENABLED="false")
+    set_provider_env(monkeypatch, tmp_path, "alpha", ISSUER_A, DISPLAY_NAME="First")
+
+    registry = ProviderRegistry.from_settings(env_settings(tmp_path, monkeypatch))
+
+    assert registry.ids == ("alpha", "zeta")
+    assert registry.config("alpha").label == "First"  # type: ignore[union-attr]
+    assert registry.client("zeta")._settings.idp_pkce_enabled is False  # type: ignore[union-attr]
+    assert registry.client("alpha").client_id == "client-alpha"  # type: ignore[union-attr]
+
+
+def test_providers_come_from_one_inline_json_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_idp_env(monkeypatch)
+    monkeypatch.setenv(
+        "IDP_PROVIDERS",
+        json.dumps(
+            {
+                "a": {
+                    "issuer": ISSUER_A,
+                    "client_id": "client-a",
+                    "client_secret_file": env_secret(tmp_path, "a"),
+                    "sso_session_max_seconds": IDP_LIFESPAN_SECONDS,
+                }
+            }
+        ),
+    )
+
+    registry = ProviderRegistry.from_settings(env_settings(tmp_path, monkeypatch))
+
+    assert registry.ids == ("a",)
+
+
+def test_the_environment_wins_over_the_env_file_and_both_contribute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret_a, secret_b = env_secret(tmp_path, "a"), env_secret(tmp_path, "b")
+    env_file = tmp_path / "providers.env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "IDP_PROVIDERS=",
+                f"IDP_PROVIDERS__a__ISSUER={ISSUER_A}",
+                "IDP_PROVIDERS__a__CLIENT_ID=from-file",
+                f"IDP_PROVIDERS__a__CLIENT_SECRET_FILE={secret_a}",
+                f"IDP_PROVIDERS__a__SSO_SESSION_MAX_SECONDS={IDP_LIFESPAN_SECONDS}",
+                f"IDP_PROVIDERS__b__ISSUER={ISSUER_B}",
+                "IDP_PROVIDERS__b__CLIENT_ID=b-client",
+                f"IDP_PROVIDERS__b__CLIENT_SECRET_FILE={secret_b}",
+                f"IDP_PROVIDERS__b__SSO_SESSION_MAX_SECONDS={IDP_LIFESPAN_SECONDS}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    for name in list(os.environ):
+        if name.upper().startswith("IDP_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("IDP_PROVIDERS__a__CLIENT_ID", "from-environment")
+
+    settings = Settings(
+        _env_file=str(env_file),
+        roles_source_path="roles",
+        gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+    )
+    registry = ProviderRegistry.from_settings(settings)
+
+    assert registry.ids == ("a", "b")
+    assert registry.client("a").client_id == "from-environment"  # type: ignore[union-attr]
+    assert registry.client("b").client_id == "b-client"  # type: ignore[union-attr]
+
+
+def test_a_blank_inline_variable_is_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_idp_env(monkeypatch)
+    monkeypatch.setenv("IDP_PROVIDERS", "")
+    monkeypatch.setenv("IDP_SSO_SESSION_MAX_SECONDS", str(IDP_LIFESPAN_SECONDS))
+    monkeypatch.setenv("IDP_CLIENT_SECRET", "legacy-secret")
+
+    registry = ProviderRegistry.from_settings(env_settings_legacy(monkeypatch))
+
+    assert registry.ids == (DEFAULT_PROVIDER_ID,)
+
+
+def env_settings_legacy(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    return Settings(
+        _env_file=None,
+        roles_source_path="roles",
+        gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+    )
+
+
+def test_environment_entries_and_a_file_are_not_mixed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_idp_env(monkeypatch)
+    set_provider_env(monkeypatch, tmp_path, "a", ISSUER_A)
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps({"providers": []}), encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="exactly one source"):
+        env_settings(tmp_path, monkeypatch, idp_providers_file=str(path))
+
+
+def test_environment_entries_and_the_single_provider_settings_are_not_mixed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in list(os.environ):
+        if name.upper().startswith("IDP_"):
+            monkeypatch.delenv(name)
+    set_provider_env(monkeypatch, tmp_path, "a", ISSUER_A)
+    monkeypatch.setenv("IDP_ISSUER", "https://legacy.example.com/")
+
+    with pytest.raises(ValidationError, match="idp_issuer"):
+        Settings(
+            _env_file=None,
+            roles_source_path="roles",
+            gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+        )
+
+
+@pytest.mark.parametrize(
+    "name", ["IDP_PROVIDERS__a", "IDP_PROVIDERS__a__b__c", "IDP_PROVIDERS____x"]
+)
+def test_a_malformed_variable_name_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    for existing in list(os.environ):
+        if existing.upper().startswith("IDP_"):
+            monkeypatch.delenv(existing)
+    monkeypatch.setenv(name, "do-not-echo-this")
+
+    with pytest.raises(Exception, match="IDP_PROVIDERS__<id>__<FIELD>") as excinfo:
+        Settings(
+            _env_file=None,
+            roles_source_path="roles",
+            gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+        )
+    assert "do-not-echo-this" not in str(excinfo.value)
+
+
+def test_invalid_inline_json_is_refused_without_echoing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for existing in list(os.environ):
+        if existing.upper().startswith("IDP_"):
+            monkeypatch.delenv(existing)
+    monkeypatch.setenv("IDP_PROVIDERS", "{not json do-not-echo")
+
+    with pytest.raises(Exception, match="IDP_PROVIDERS is not valid JSON") as excinfo:
+        Settings(
+            _env_file=None,
+            roles_source_path="roles",
+            gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+        )
+    assert "do-not-echo" not in str(excinfo.value)
+
+
+def test_an_inline_secret_in_an_environment_entry_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for existing in list(os.environ):
+        if existing.upper().startswith("IDP_"):
+            monkeypatch.delenv(existing)
+    set_provider_env(monkeypatch, tmp_path, "a", ISSUER_A, client_secret="do-not-echo")
+
+    with pytest.raises(ProviderConfigError) as excinfo:
+        ProviderRegistry.from_settings(env_settings(tmp_path, monkeypatch))
+
+    assert "do-not-echo" not in str(excinfo.value)
+    assert "client_secret" in str(excinfo.value)

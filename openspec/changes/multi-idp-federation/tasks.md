@@ -38,3 +38,11 @@
 - [x] 6.2 Document the providers file in `docs/gateway-configuration.md` and `.env.example`
 - [x] 6.3 Tick P4 in `docs/production-roadmap.md`
 - [x] 6.4 `make all`, `uv run mypy`, `uv run bandit -r gateway`, `gitleaks detect`, leak check
+
+## 7. Environment-variable provider entries
+
+- [x] 7.1 A settings source reads `IDP_PROVIDERS__<id>__<FIELD>` and inline `IDP_PROVIDERS` (environment over env file); startup refuses mixing with the file or the legacy settings
+- [x] 7.2 Registry builds from env entries through the same validation pipeline, ordered by id
+- [ ] 7.3 Mocked tests (env, env file, inline JSON, conflicts, blank values) and a core-stack check that the gateway starts from env entries
+- [x] 7.4 Document in `docs/gateway-configuration.md` and `.env.example`
+
