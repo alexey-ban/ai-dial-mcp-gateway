@@ -37,10 +37,12 @@ from gateway.core import (
     TrustFaultError,
 )
 from gateway.flow import (
+    IDP_CHOOSE_ROUTE,
     AppLegResult,
     FlowError,
     ToolsetLegResult,
     UpstreamAuthorization,
+    begin_identity_leg,
     complete_identity_leg,
     complete_upstream_leg,
     core_error_response,
@@ -76,6 +78,11 @@ _DENY = "deny"
 
 # The reason the consent route gives when it is handed a body it cannot read as one
 # decision. Fixed text, so nothing a request carried can reach the page.
+_BAD_CHOICE = (
+    "that sign-in option is not available; choose one of the options on the sign-in "
+    "page, or start the sign-in again from your tool"
+)
+
 _BAD_CONSENT_REQUEST = (
     "this approval request was malformed; start the sign-in again from your tool"
 )
@@ -140,6 +147,42 @@ async def idp_callback(request: Request) -> Response:
         return errors.gateway_error_page(400, _LEG_REFUSED)
 
     return await _run_identity_leg(runtime, record, code=code)
+
+
+@router.get(IDP_CHOOSE_ROUTE, response_model=None)
+async def choose_idp(request: Request) -> Response:
+    """The chooser page's action: bind the flow to the chosen provider and continue.
+
+    The route reads two facts, the flow id and the provider id, and derives everything else
+    from the record. The flow must be live and still unbound, which makes the choice
+    single-use: a second choice against the same flow finds it bound and lands on the
+    expired-flow page. A provider id the registry does not serve is refused with a page and
+    no redirect, and the destination is built from the chosen provider's own configuration.
+    """
+    runtime: Runtime = request.app.state.runtime
+    if not runtime.limiter.allow(errors.client_source(request)):
+        return errors.gateway_error_page(429, _TOO_MANY_CALLBACKS)
+
+    flow_id = request.query_params.get("flow_id")
+    record = runtime.flows.get(flow_id) if flow_id else None
+    if record is None or record.provider_id is not None:
+        return errors.flow_expired_page(_EXPIRED_FLOW_REASON)
+
+    provider_id = request.query_params.get("idp") or ""
+    client = runtime.providers.client(provider_id)
+    if client is None:
+        return errors.gateway_error_page(400, _BAD_CHOICE)
+
+    record.provider_id = provider_id
+    try:
+        destination = await begin_identity_leg(record, runtime.settings, client)
+    except IdentityProviderError as exc:
+        return identity_error_response(exc)
+    return RedirectResponse(
+        destination,
+        status_code=302,
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
 
 
 async def _run_identity_leg(

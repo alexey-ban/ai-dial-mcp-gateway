@@ -220,7 +220,13 @@ async def complete_identity_leg(
     resource uses. The result's type is the kind: an `AppLegResult` or a `ToolsetLegResult`,
     so the caller branches on the read Core actually made.
     """
-    identity = await runtime.idp.exchange_code(
+    client = runtime.providers.client(flow.provider_id or "")
+    if client is None:
+        # A flow can only be bound to an id the registry held when it was bound, so this is
+        # reachable only through a registry that changed under a live flow.
+        message = "the sign-in's identity provider is no longer configured"
+        raise IdentityProviderError(message)
+    identity = await client.exchange_code(
         code=code,
         code_verifier=flow.idp_code_verifier or "",
     )
@@ -453,8 +459,11 @@ def issue_code_for_flow(runtime: Runtime, flow: FlowRecord) -> str:
             code_challenge_method=flow.code_challenge_method,
             resource=flow.resource,
             toolset=flow.toolset,
-            subject=str((flow.identity_claims or {}).get("sub", "")),
+            subject=runtime.providers.subject_for(
+                flow.provider_id or "", str((flow.identity_claims or {}).get("sub", ""))
+            ),
             claims=claims,
+            provider_id=flow.provider_id or "",
         ),
         issuer=runtime.settings.gateway_public_origin,
         ttl_seconds=runtime.settings.gateway_code_ttl_seconds,
@@ -501,6 +510,54 @@ def mint_navigation_page(destination: str) -> str:
         destination=_escape(destination),
         refresh_delay=INTERSTITIAL_CONTINUE_DELAY_SECONDS,
         style=STYLE_BLOCK,
+    )
+
+
+# The route a chooser link leads to. It sits under the identity-provider callback's own path
+# segment so the front router's existing alternation already carries it.
+IDP_CHOOSE_ROUTE = "/dial/callback/idp/choose"
+
+_CHOOSER = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choose how to sign in</title>
+{style}
+</head>
+<body>
+<h1>Choose how to sign in</h1>
+<p class="note">{client} is asking to use {resource}. Choose the account you sign in with.</p>
+<ul>
+{choices}
+</ul>
+</body>
+</html>
+"""
+
+
+def chooser_page(flow: FlowRecord, labels: list[tuple[str, str]]) -> str:
+    """The page that asks which configured identity provider to sign in with.
+
+    Server-rendered with no script and no form. Each choice is a plain link carrying the
+    flow id and the opaque provider id, nothing else: a link rather than a form because the
+    page family's `form-action 'self'` stops a browser following a form's redirect to the
+    provider, while a link's navigation is not subject to it. The labels are the operator's
+    display names (escaped regardless), and nothing from the request that opened the flow —
+    no query parameter — is reflected; the client and resource names come from the validated
+    flow record.
+    """
+    choices = "\n".join(
+        f'<li><a href="{_escape(IDP_CHOOSE_ROUTE)}?'
+        f'{_escape(urllib.parse.urlencode({"flow_id": flow.flow_id, "idp": provider_id}))}">'
+        f"{_escape(label)}</a></li>"
+        for provider_id, label in labels
+    )
+    return _CHOOSER.format(
+        style=STYLE_BLOCK,
+        client=_escape(flow.client_name or flow.client_id),
+        resource=_escape(flow.toolset),
+        choices=choices,
     )
 
 

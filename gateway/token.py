@@ -51,6 +51,7 @@ from gateway import errors
 from gateway.codes import CodeError, decode_code, verify_pkce
 from gateway.custody import CustodyError
 from gateway.idp import IdentityProviderError, RefreshGrantError
+from gateway.providers import DEFAULT_PROVIDER_ID
 from gateway.requests import capped_body
 from gateway.runtime import Runtime
 from gateway.settings import (
@@ -63,6 +64,7 @@ from gateway.settings import (
 from gateway.state import new_token_id
 from gateway.tokens import (
     CUSTODY_CLAIM_MEMBER,
+    PROVIDER_ID_MEMBER,
     REFRESH_TOKEN_TYPE,
     IssuanceError,
     TokenError,
@@ -321,6 +323,7 @@ def _code_grant(runtime: Runtime, parameters: dict[str, str]) -> Response:
         expires_at=expires_at,
         custody_claim=custody_claim,
         token_id=refresh_jti,
+        provider_id=claim.provider_id,
     )
     runtime.replay.record_token_id(
         claim.code_id, refresh_jti, expires_at=float(expires_at)
@@ -381,9 +384,16 @@ def _sealed_custody_claim(
 class _ValidatedClaim:
     """What a redeemed code establishes: who the token is for, and for what resource."""
 
-    __slots__ = ("client_id", "code_id", "payload", "resource", "subject")
+    __slots__ = (
+        "client_id",
+        "code_id",
+        "payload",
+        "provider_id",
+        "resource",
+        "subject",
+    )
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one parameter per fact the redemption establishes
         self,
         *,
         client_id: str,
@@ -391,7 +401,9 @@ class _ValidatedClaim:
         subject: str,
         resource: str,
         payload: dict[str, object],
+        provider_id: str,
     ) -> None:
+        self.provider_id = provider_id
         self.client_id = client_id
         self.code_id = code_id
         self.subject = subject
@@ -484,6 +496,7 @@ def _validated_claim(runtime: Runtime, parameters: dict[str, str]) -> _Validated
         subject=subject,
         resource=code_resource,
         payload=payload,
+        provider_id=str(payload.get(PROVIDER_ID_MEMBER) or DEFAULT_PROVIDER_ID),
     )
 
 
@@ -548,7 +561,10 @@ async def _refresh_grant(runtime: Runtime, parameters: dict[str, str]) -> Respon
 
     # The provider's refresh grant: the claims re-read.
     fresh_claims, new_provider_token = await _fresh_claims(
-        runtime, provider_refresh_token, subject=subject
+        runtime,
+        provider_refresh_token,
+        subject=subject,
+        provider_id=validated.provider_id,
     )
 
     # The copy and the roles overlay run on the fresh claims, through the same functions
@@ -557,6 +573,10 @@ async def _refresh_grant(runtime: Runtime, parameters: dict[str, str]) -> Respon
         fresh_snapshot = copied_claims(fresh_claims, settings)
     except IssuanceError as exc:
         raise _claims_read_refusal() from exc
+    # The token's subject is the one the sign-in minted (the provider's `sub`, prefixed where
+    # the provider opts in), and the cross-check above has just verified the provider still
+    # asserts it.
+    fresh_snapshot["sub"] = subject
 
     access_token = mint_access_token(
         runtime.signing_key,
@@ -587,9 +607,16 @@ async def _refresh_grant(runtime: Runtime, parameters: dict[str, str]) -> Respon
 class _ValidatedRefresh:
     """What a validated refresh request establishes."""
 
-    __slots__ = ("client_id", "payload", "resource", "subject", "token_id")
+    __slots__ = (
+        "client_id",
+        "payload",
+        "provider_id",
+        "resource",
+        "subject",
+        "token_id",
+    )
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one parameter per fact the validation establishes
         self,
         *,
         client_id: str,
@@ -597,7 +624,9 @@ class _ValidatedRefresh:
         resource: str,
         subject: str,
         token_id: str,
+        provider_id: str,
     ) -> None:
+        self.provider_id = provider_id
         self.client_id = client_id
         self.payload = payload
         self.resource = resource
@@ -689,11 +718,18 @@ def _validated_refresh_claim(
         resource=resource,
         subject=subject,
         token_id=token_id,
+        # A token minted before providers were bound carries no id and belongs to the
+        # implicit default provider.
+        provider_id=str(payload.get(PROVIDER_ID_MEMBER) or DEFAULT_PROVIDER_ID),
     )
 
 
 async def _fresh_claims(
-    runtime: Runtime, provider_refresh_token: str, *, subject: str
+    runtime: Runtime,
+    provider_refresh_token: str,
+    *,
+    subject: str,
+    provider_id: str,
 ) -> tuple[dict[str, object], str | None]:
     """Run the provider's refresh grant and verify its fresh token, or refuse.
 
@@ -703,11 +739,16 @@ async def _fresh_claims(
     subject the provider did not re-assert — `claims_read_failed`). The subject cross-check
     keeps no provider answer alone from moving the mint to another principal.
     """
+    client = runtime.providers.client(provider_id)
+    if client is None:
+        # The provider this session belongs to is no longer configured: the session cannot
+        # be refreshed, and no other provider is ever asked in its place.
+        raise _claims_read_refusal()
     try:
-        fresh_token, new_provider_token = await runtime.idp.refresh_identity(
+        fresh_token, new_provider_token = await client.refresh_identity(
             provider_refresh_token
         )
-        fresh_claims = await runtime.idp.verified_claims(fresh_token)
+        fresh_claims = await client.verified_claims(fresh_token)
     except RefreshGrantError as exc:
         if exc.session_ended:
             raise TokenRequestError(
@@ -719,7 +760,10 @@ async def _fresh_claims(
     except IdentityProviderError as exc:
         raise _claims_read_refusal() from exc
 
-    if str(fresh_claims.get("sub", "")) != subject:
+    fresh_subject = runtime.providers.subject_for(
+        provider_id, str(fresh_claims.get("sub", ""))
+    )
+    if fresh_subject != subject:
         raise _claims_read_refusal()
     return fresh_claims, new_provider_token
 
@@ -770,6 +814,7 @@ def _apply_rotation(
             expires_at=rotated_expiry(original_expiry),
             token=provider_refresh_token,
         ),
+        provider_id=validated.provider_id,
     )
     if not runtime.denylist.in_rotation_grace(validated.token_id):
         # Recorded only on the first rotation. A second request that raced this one and lost

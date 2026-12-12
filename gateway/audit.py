@@ -117,6 +117,9 @@ class AuditTrail:
             client_id=getattr(flow, "client_id", None),
             resource=getattr(flow, "resource", None),
             resource_kind=getattr(flow, "resource_kind", None),
+            # The configured provider id the flow is bound to (the operator's own opaque
+            # name, never a request value); absent while the flow waits at the chooser.
+            idp=getattr(flow, "provider_id", None),
         )
 
     def flow_refused(  # noqa: PLR0913 - one parameter per non-credential fact a refusal may carry

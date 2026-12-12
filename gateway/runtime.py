@@ -15,7 +15,6 @@ from gateway.audit import AuditTrail
 from gateway.cimd import ClientMetadataCache
 from gateway.core import CoreClient
 from gateway.custody import CustodyKey, CustodyKeyset
-from gateway.idp import IdentityProviderClient
 from gateway.keys import SigningKey, SigningKeyset, load_signing_keyset
 from gateway.providers import ProviderRegistry
 from gateway.settings import Settings
@@ -53,13 +52,6 @@ class Runtime:
     audit: AuditTrail
     providers: ProviderRegistry
     core: CoreClient
-
-    @property
-    def idp(self) -> IdentityProviderClient:
-        """The sole provider's client (transitional until callers bind a provider)."""
-        client = self.providers.client(self.providers.only_id)
-        assert client is not None  # noqa: S101 - the registry holds its own ids
-        return client
 
     @property
     def signing_key(self) -> SigningKey:

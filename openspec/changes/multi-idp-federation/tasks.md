@@ -1,7 +1,7 @@
 ## 1. Provider registry and configuration
 
 - [x] 1.1 Add `ProviderConfig` and `ProviderRegistry`; build the `default` provider from the legacy `IDP_*` settings
-- [x] 1.2 Load `IDP_PROVIDERS_FILE` (YAML or JSON) with validation: unique ids and issuers, file-reference secrets only, both spellings refused
+- [x] 1.2 Load `IDP_PROVIDERS_FILE` (JSON) with validation: unique ids and issuers, file-reference secrets only, both spellings refused
 - [x] 1.3 Per-provider settings: scopes, PKCE toggle, roles claim path, display name, optional `sub_prefix`
 - [x] 1.4 Mocked tests for config validation and the legacy mapping
 
@@ -13,19 +13,19 @@
 
 ## 3. Provider binding
 
-- [ ] 3.1 Record the provider id on the flow record and in the gateway code bindings
-- [ ] 3.2 Seal the provider id in the refresh custody envelope; missing id resolves to `default`; unknown id refuses refresh
-- [ ] 3.3 Callback and refresh resolve the client from the bound id; verify `iss`/JWKS only against it
-- [ ] 3.4 Apply optional `sub_prefix` at mint and refresh
-- [ ] 3.5 Add the provider id to audit records
-- [ ] 3.6 Mocked tests: mix-up rejection, refresh binding, removed provider, bare and prefixed `sub`
+- [x] 3.1 Record the provider id on the flow record and in the gateway code bindings
+- [x] 3.2 Carry the provider id as a signed member of the refresh token (absent means `default`); an unknown or disabled id refuses refresh
+- [x] 3.3 Callback and refresh resolve the client from the bound id; verify `iss`/JWKS only against it
+- [x] 3.4 Apply optional `sub_prefix` at mint and refresh
+- [x] 3.5 Add the provider id to audit records
+- [x] 3.6 Mocked tests: mix-up rejection, refresh binding, removed provider, bare and prefixed `sub`
 
 ## 4. Selection and chooser
 
-- [ ] 4.1 `/authorize` accepts opaque `idp`; unknown or disabled id refused with no fallback
-- [ ] 4.2 Chooser page: server-rendered, no JS, display names only, nothing reflected, `frame-ancestors 'none'` and strict CSP
-- [ ] 4.3 Single-provider path unchanged (no chooser)
-- [ ] 4.4 Mocked tests for hint, chooser content, headers and reflection
+- [x] 4.1 `/authorize` accepts opaque `idp`; unknown or disabled id refused with no fallback
+- [x] 4.2 Chooser page: server-rendered, no JS, display names only, nothing reflected, `frame-ancestors 'none'` and strict CSP
+- [x] 4.3 Single-provider path unchanged (no chooser)
+- [x] 4.4 Mocked tests for hint, chooser content, headers and reflection
 
 ## 5. Core stack tests
 

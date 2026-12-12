@@ -113,6 +113,13 @@ class FlowRecord:
     idp_code_verifier: str | None = field(default=None, repr=False)
     idp_state: str | None = None
 
+    # The identity provider this flow is bound to: an opaque id from the provider registry,
+    # chosen once (by the request's `idp` hint, the single configured provider, or the
+    # chooser page) and never changed afterwards. `None` while the flow waits at the
+    # chooser. Every later leg — the callback's exchange and verification, the minted
+    # code, the refresh token — resolves its provider from this id and nothing else.
+    provider_id: str | None = None
+
     # What the identity-provider leg established, and when the flow's use of it ends.
     identity_access_token: str | None = field(default=None, repr=False)
     identity_claims: dict[str, object] | None = None

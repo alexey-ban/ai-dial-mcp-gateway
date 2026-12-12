@@ -52,12 +52,15 @@ class ProviderConfig(BaseModel):
     # The secret is delivered by a file reference only; there is deliberately no field for a
     # literal, so an inline secret is an unknown key and the file's `extra="forbid"` refuses
     # it without echoing the value.
-    client_secret_file: str = Field(min_length=1)
+    client_secret_file: str | None = Field(default=None, min_length=1)
     client_scopes: str = "profile,email"
     pkce_enabled: bool = True
     roles_source_path: str | None = None
     display_name: str | None = None
     sub_prefix: str | None = None
+    # A disabled provider stays in the file (its id and issuer still count for uniqueness)
+    # but is not offered, not accepted as an `idp` hint, and cannot refresh a session.
+    enabled: bool = True
     backchannel_base_url: str | None = None
     authorization_endpoint: str | None = None
     token_endpoint: str | None = None
@@ -137,6 +140,10 @@ def _validate(config: ProviderConfig, settings: Settings) -> str:
             f"carried session refresh token must outlive every refresh in the window",
         )
 
+    if config.client_secret_file is None:
+        raise _refuse(
+            pid, "client_secret_file is required: secrets are file references"
+        )
     try:
         secret = _read_secret_file(config.client_secret_file).strip()
     except OSError as exc:
@@ -161,7 +168,6 @@ def _provider_settings(base: Settings, config: ProviderConfig, secret: str) -> S
         "idp_issuer": config.issuer,
         "idp_client_id": config.client_id,
         "idp_client_secret": SecretStr(secret),
-        "idp_client_secret_file": None,
         "idp_client_scopes": config.client_scopes,
         "idp_pkce_enabled": config.pkce_enabled,
         "idp_backchannel_base_url": config.backchannel_base_url,
@@ -197,8 +203,6 @@ class ProviderRegistry:
             id=DEFAULT_PROVIDER_ID,
             issuer=settings.idp_issuer,
             client_id=settings.idp_client_id,
-            # The legacy secret was resolved at settings validation; no file is read here.
-            client_secret_file="unused",  # noqa: S106 - a placeholder, never read
             client_scopes=settings.idp_client_scopes,
             pkce_enabled=settings.idp_pkce_enabled,
             backchannel_base_url=settings.idp_backchannel_base_url,
@@ -256,6 +260,8 @@ class ProviderRegistry:
                 raise ProviderConfigError(message)
             seen_ids.add(config.id)
             seen_issuers.add(issuer)
+            if not config.enabled:
+                continue
             client = IdentityProviderClient(
                 _provider_settings(settings, config, secret)
             )
@@ -275,11 +281,25 @@ class ProviderRegistry:
         """The sole provider's id; meaningful only when `is_single`."""
         return next(iter(self._configs))
 
+    def subject_for(self, provider_id: str, provider_subject: str) -> str:
+        """The subject a token carries for a provider's `sub`.
+
+        The provider's `sub` unchanged, unless that provider opts in to a prefix — then the
+        prefix followed by the `sub`, which makes its users gateway-only identities.
+        """
+        config = self._configs.get(provider_id)
+        prefix = config.sub_prefix if config else None
+        return f"{prefix}{provider_subject}" if prefix else provider_subject
+
     def configs(self) -> list[ProviderConfig]:
         return list(self._configs.values())
 
     def config(self, provider_id: str) -> ProviderConfig | None:
         return self._configs.get(provider_id)
+
+    def require(self, provider_id: str) -> IdentityProviderClient:
+        """The provider's client, for an id the caller took from the registry itself."""
+        return self._clients[provider_id]
 
     def client(self, provider_id: str) -> IdentityProviderClient | None:
         """The provider's client, or `None` for an id the registry does not hold."""

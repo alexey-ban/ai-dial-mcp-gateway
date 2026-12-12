@@ -37,8 +37,9 @@ from gateway.cimd import (
     redirect_uri_allowed,
     resolve_client_async,
 )
-from gateway.flow import begin_identity_leg, identity_error_response
+from gateway.flow import begin_identity_leg, chooser_page, identity_error_response
 from gateway.idp import IdentityProviderError
+from gateway.pages import html_page
 from gateway.runtime import Runtime
 from gateway.state import FlowRecord
 
@@ -126,6 +127,49 @@ def _single_string(value: object) -> str | None:
     return value
 
 
+def _bind_provider(
+    runtime: Runtime,
+    flow: FlowRecord,
+    *,
+    hint: str | None,
+    facts: tuple[str | None, str | None, str | None],
+) -> Response | None:
+    """Bind the flow to its identity provider, or answer in the provider's place.
+
+    The provider is the request's `idp` hint (a configured id, never a URL), or the one
+    configured provider, or — with several and no hint — the user's choice on the chooser
+    page, which is the response returned here with the flow left unbound. An id the
+    registry does not serve is refused, never replaced by a default: the request asked for
+    something this gateway does not offer. `None` means the flow is bound and continues.
+    """
+    registry = runtime.providers
+    if hint is not None and registry.client(hint) is None:
+        runtime.flows.destroy(flow.flow_id)
+        client_id, redirect_uri, resource = facts
+        runtime.audit.flow_refused(
+            "unknown_idp",
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            resource=resource,
+        )
+        return errors.redirect_error(
+            flow.redirect_uri,
+            errors.INVALID_REQUEST,
+            "the idp parameter does not name a configured identity provider",
+            state=flow.state,
+            issuer=runtime.settings.gateway_public_origin,
+        )
+    if hint is not None:
+        flow.provider_id = hint
+    elif registry.is_single:
+        flow.provider_id = registry.only_id
+    else:
+        runtime.audit.flow_allocated(flow)
+        labels = [(config.id, config.label) for config in registry.configs()]
+        return html_page(chooser_page(flow, labels))
+    return None
+
+
 @router.get("/dial/authorize")
 async def authorize(request: Request) -> Response:
     """Validate an authorization request and allocate its flow record."""
@@ -196,14 +240,23 @@ async def authorize(request: Request) -> Response:
             issuer=settings.gateway_public_origin,
         )
 
+    early = _bind_provider(
+        runtime,
+        flow,
+        hint=_single_string(params.get("idp")),
+        facts=(client_id, redirect_uri, resource),
+    )
+    if early is not None:
+        return early
     runtime.audit.flow_allocated(flow)
+    client = runtime.providers.require(flow.provider_id or "")
 
     # The validated request's next leg: the identity provider, under this gateway's own
     # PKCE client. The verifier is generated here and stays on the flow's server-side
     # record, so the browser carries a challenge and a flow id and nothing else — and the
     # client's own `scope` parameter is not part of the redirect this builds.
     try:
-        destination = await begin_identity_leg(flow, settings, runtime.idp)
+        destination = await begin_identity_leg(flow, settings, client)
     except IdentityProviderError as failure:
         # Building the redirect is the leg's first use of its endpoint set, and where
         # that set cannot be resolved — an unreachable or invalid discovery document —
