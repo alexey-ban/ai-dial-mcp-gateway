@@ -1,0 +1,286 @@
+"""The identity-provider registry: several OIDC providers, each pinned to its own issuer.
+
+A deployment names its providers either through the single-provider `idp_*` settings, which
+define one implicit provider with the id `default`, or through a JSON providers file listing
+any number of them. Either way the result is a `ProviderRegistry`: a fixed, startup-built map
+from an opaque provider id to one `IdentityProviderClient` whose configuration is that
+provider's alone, so its discovery cache, key set, client secret and issuer pin never mix with
+another provider's.
+
+Validation happens here, at startup, and refuses rather than degrades: a duplicate id or
+issuer, an inline secret, an unreadable or blank secret file, a partial direct-endpoint set, a
+refresh window longer than the provider's declared session bound. No secret value appears in
+any message.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+
+from gateway.idp import IdentityProviderClient
+from gateway.settings import Settings, _origin_of, _read_secret_file
+
+DEFAULT_PROVIDER_ID = "default"
+
+# A provider id is an opaque handle that travels in a query parameter and inside sealed
+# state, so its alphabet is narrow: nothing that needs escaping, nothing that could pass for
+# a URL.
+_PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+# The longest display name the chooser will render.
+_DISPLAY_NAME_MAX = 64
+
+
+class ProviderConfigError(ValueError):
+    """The providers configuration is unusable; the message names the provider and field."""
+
+
+class ProviderConfig(BaseModel):
+    """One provider's entry in the providers file."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    issuer: str
+    client_id: str = Field(min_length=1)
+    # The secret is delivered by a file reference only; there is deliberately no field for a
+    # literal, so an inline secret is an unknown key and the file's `extra="forbid"` refuses
+    # it without echoing the value.
+    client_secret_file: str = Field(min_length=1)
+    client_scopes: str = "profile,email"
+    pkce_enabled: bool = True
+    roles_source_path: str | None = None
+    display_name: str | None = None
+    sub_prefix: str | None = None
+    backchannel_base_url: str | None = None
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
+    jwks_uri: str | None = None
+    sso_session_max_seconds: int = Field(gt=0)
+
+    @property
+    def label(self) -> str:
+        """The name the chooser shows: the display name, or the id when none is set."""
+        return self.display_name or self.id
+
+
+def _refuse(provider: str, message: str) -> ProviderConfigError:
+    return ProviderConfigError(f"identity provider {provider!r}: {message}")
+
+
+def _check_url(provider: str, name: str, value: str) -> None:
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise _refuse(provider, f"{name} is not a well-formed absolute http(s) URL")
+
+
+def _validate(config: ProviderConfig, settings: Settings) -> str:
+    """Check one entry beyond its shape and return its resolved client secret."""
+    pid = config.id
+    if not _PROVIDER_ID.fullmatch(pid):
+        raise _refuse(
+            pid,
+            "the id must be 1-32 characters of lowercase letters, digits, '-' or '_', "
+            "starting with a letter or digit",
+        )
+    if config.display_name is not None and (
+        not config.display_name.strip() or len(config.display_name) > _DISPLAY_NAME_MAX
+    ):
+        raise _refuse(
+            pid,
+            f"display_name must be 1-{_DISPLAY_NAME_MAX} characters",
+        )
+    _check_url(pid, "issuer", config.issuer)
+    override = config.backchannel_base_url
+    if override:
+        _check_url(pid, "backchannel_base_url", override)
+    if urlsplit(config.issuer).scheme == "http" and not override:
+        raise _refuse(
+            pid,
+            "the issuer is plain http and no backchannel_base_url owns that origin; "
+            "set an https issuer or own the plain origin explicitly",
+        )
+
+    trio = {
+        "authorization_endpoint": config.authorization_endpoint,
+        "token_endpoint": config.token_endpoint,
+        "jwks_uri": config.jwks_uri,
+    }
+    configured = {name: value for name, value in trio.items() if value}
+    if configured and len(configured) < len(trio):
+        missing = sorted(name for name in trio if name not in configured)
+        raise _refuse(
+            pid,
+            f"the direct endpoint set is partial ({', '.join(missing)} missing); "
+            f"set all three of the endpoints or none",
+        )
+    override_origin = _origin_of(override) if override else None
+    for name, value in configured.items():
+        _check_url(pid, name, value)
+        if urlsplit(value).scheme != "https" and _origin_of(value) != override_origin:
+            raise _refuse(
+                pid,
+                f"{name} is plain http and shares no backchannel_base_url origin",
+            )
+
+    if settings.gateway_refresh_ttl_seconds > config.sso_session_max_seconds:
+        raise _refuse(
+            pid,
+            f"gateway_refresh_ttl_seconds ({settings.gateway_refresh_ttl_seconds}) "
+            f"exceeds sso_session_max_seconds ({config.sso_session_max_seconds}); the "
+            f"carried session refresh token must outlive every refresh in the window",
+        )
+
+    try:
+        secret = _read_secret_file(config.client_secret_file).strip()
+    except OSError as exc:
+        raise _refuse(
+            pid,
+            f"client_secret_file {config.client_secret_file!r} cannot be read",
+        ) from exc
+    if not secret:
+        raise _refuse(pid, f"client_secret_file {config.client_secret_file!r} is blank")
+    return secret
+
+
+def _provider_settings(base: Settings, config: ProviderConfig, secret: str) -> Settings:
+    """The settings view one provider's client reads: the base with this provider's values.
+
+    The client reads `idp_*` fields (and the roles source path) off whatever `Settings` it is
+    given, so a provider's client is built over a copy whose identity-provider fields are
+    that provider's alone. Every other setting (timeouts, the public origin, token
+    lifetimes) is the deployment's and is shared.
+    """
+    update: dict[str, Any] = {
+        "idp_issuer": config.issuer,
+        "idp_client_id": config.client_id,
+        "idp_client_secret": SecretStr(secret),
+        "idp_client_secret_file": None,
+        "idp_client_scopes": config.client_scopes,
+        "idp_pkce_enabled": config.pkce_enabled,
+        "idp_backchannel_base_url": config.backchannel_base_url,
+        "idp_authorization_endpoint": config.authorization_endpoint,
+        "idp_token_endpoint": config.token_endpoint,
+        "idp_jwks_uri": config.jwks_uri,
+        "idp_sso_session_max_seconds": config.sso_session_max_seconds,
+        "idp_providers_file": None,
+    }
+    if config.roles_source_path:
+        update["roles_source_path"] = config.roles_source_path
+    return base.model_copy(update=update)
+
+
+class ProviderRegistry:
+    """The configured providers, keyed by opaque id, built once at startup."""
+
+    def __init__(
+        self, entries: list[tuple[ProviderConfig, IdentityProviderClient]]
+    ) -> None:
+        if not entries:
+            message = "at least one identity provider must be configured"
+            raise ProviderConfigError(message)
+        self._configs = {config.id: config for config, _ in entries}
+        self._clients = {config.id: client for config, client in entries}
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> ProviderRegistry:
+        """Build the registry from the providers file, or the one implicit default."""
+        if settings.idp_providers_file:
+            return cls._from_file(settings)
+        config = ProviderConfig(
+            id=DEFAULT_PROVIDER_ID,
+            issuer=settings.idp_issuer,
+            client_id=settings.idp_client_id,
+            # The legacy secret was resolved at settings validation; no file is read here.
+            client_secret_file="unused",  # noqa: S106 - a placeholder, never read
+            client_scopes=settings.idp_client_scopes,
+            pkce_enabled=settings.idp_pkce_enabled,
+            backchannel_base_url=settings.idp_backchannel_base_url,
+            authorization_endpoint=settings.idp_authorization_endpoint,
+            token_endpoint=settings.idp_token_endpoint,
+            jwks_uri=settings.idp_jwks_uri,
+            sso_session_max_seconds=settings.idp_sso_session_max_seconds or 1,
+        )
+        return cls([(config, IdentityProviderClient(settings))])
+
+    @classmethod
+    def _from_file(cls, settings: Settings) -> ProviderRegistry:
+        path = settings.idp_providers_file or ""
+        try:
+            document = json.loads(Path(path).read_text(encoding="utf-8"))
+        except OSError as exc:
+            message = f"idp_providers_file {path!r} cannot be read"
+            raise ProviderConfigError(message) from exc
+        except ValueError as exc:
+            message = f"idp_providers_file {path!r} is not valid JSON"
+            raise ProviderConfigError(message) from exc
+        raw = document.get("providers") if isinstance(document, dict) else None
+        if not isinstance(raw, list) or not raw:
+            message = (
+                f"idp_providers_file {path!r} must be an object with a non-empty "
+                f"'providers' list"
+            )
+            raise ProviderConfigError(message)
+
+        entries: list[tuple[ProviderConfig, IdentityProviderClient]] = []
+        seen_ids: set[str] = set()
+        seen_issuers: set[str] = set()
+        for index, item in enumerate(raw):
+            try:
+                config = ProviderConfig.model_validate(item)
+            except ValidationError as exc:
+                # Field names and violation kinds only: an input value in the message
+                # could be a misplaced secret.
+                problems = "; ".join(
+                    f"{'.'.join(str(p) for p in e['loc'])}: {e['type']}"
+                    for e in exc.errors()
+                )
+                message = f"idp_providers_file entry {index} is invalid ({problems})"
+                raise ProviderConfigError(message) from None
+            secret = _validate(config, settings)
+            if config.id in seen_ids:
+                message = f"duplicate identity provider id {config.id!r}"
+                raise ProviderConfigError(message)
+            issuer = config.issuer.rstrip("/")
+            if issuer in seen_issuers:
+                message = (
+                    f"identity provider {config.id!r} repeats an issuer another "
+                    f"provider already uses"
+                )
+                raise ProviderConfigError(message)
+            seen_ids.add(config.id)
+            seen_issuers.add(issuer)
+            client = IdentityProviderClient(
+                _provider_settings(settings, config, secret)
+            )
+            entries.append((config, client))
+        return cls(entries)
+
+    @property
+    def ids(self) -> tuple[str, ...]:
+        return tuple(self._configs)
+
+    @property
+    def is_single(self) -> bool:
+        return len(self._configs) == 1
+
+    @property
+    def only_id(self) -> str:
+        """The sole provider's id; meaningful only when `is_single`."""
+        return next(iter(self._configs))
+
+    def configs(self) -> list[ProviderConfig]:
+        return list(self._configs.values())
+
+    def config(self, provider_id: str) -> ProviderConfig | None:
+        return self._configs.get(provider_id)
+
+    def client(self, provider_id: str) -> IdentityProviderClient | None:
+        """The provider's client, or `None` for an id the registry does not hold."""
+        return self._clients.get(provider_id)

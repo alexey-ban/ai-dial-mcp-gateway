@@ -28,6 +28,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -95,6 +96,22 @@ _DIRECT_ENDPOINT_SETTINGS = (
     "idp_authorization_endpoint",
     "idp_token_endpoint",
     "idp_jwks_uri",
+)
+
+# The single-provider settings the providers file replaces whole. Naming them lets the
+# both-spellings refusal say which values are in the way.
+_LEGACY_PROVIDER_SETTINGS = (
+    "idp_issuer",
+    "idp_client_id",
+    "idp_client_secret",
+    "idp_client_secret_file",
+    "idp_client_scopes",
+    "idp_backchannel_base_url",
+    "idp_authorization_endpoint",
+    "idp_token_endpoint",
+    "idp_jwks_uri",
+    "idp_pkce_enabled",
+    "idp_sso_session_max_seconds",
 )
 
 # The bytes a refresh request spends on everything that is not the custody envelope: the
@@ -480,7 +497,17 @@ class Settings(BaseSettings):
     # surfaces at runtime as the `idp_session_ended` refusal burst. Where the provider's
     # policy is short, the short refresh window is the correct configuration, not a degraded
     # one.
-    idp_sso_session_max_seconds: int = Field(gt=0)
+    # The optional providers file: a JSON document listing several identity providers side
+    # by side, each carrying its own issuer, client, secret file reference, scopes, PKCE
+    # toggle, roles claim path, display name, and session bound (see `gateway.providers`).
+    # It replaces the single-provider `idp_*` settings above whole: configuring both
+    # spellings is refused at startup, because a deployment with two sources for its
+    # providers has two answers to "who may sign in".
+    idp_providers_file: str | None = None
+
+    idp_sso_session_max_seconds: int | None = Field(
+        default=None, gt=0, validate_default=True
+    )
 
     # Rotation is on by default. The replacement refresh token keeps the original
     # absolute expiry (non-sliding), so rotation cannot extend the window; the grace
@@ -1348,6 +1375,10 @@ class Settings(BaseSettings):
         lives in the same `idp_client_secret` field afterwards, so every consumer reads one
         value and the delivery choice never reaches them.
         """
+        if self.idp_providers_file:
+            # The providers file carries each provider's secret reference; the legacy
+            # spelling is refused by `_providers_file_excludes_legacy_spelling`.
+            return self
         environment_spelling = bool(self.idp_client_secret.get_secret_value().strip())
         file_spelling = bool(self.idp_client_secret_file)
         if environment_spelling and file_spelling:
@@ -1400,6 +1431,37 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _providers_file_excludes_legacy_spelling(self) -> Settings:
+        """Refuse the providers file together with the single-provider settings, or neither.
+
+        The two spellings are two sources for the same fact, so setting both is a
+        configuration error naming the legacy settings that are present. With neither, the
+        deployment has no provider at all, and the legacy settings' own refusals (a missing
+        secret, a missing session bound) name what to configure.
+        """
+        if not self.idp_providers_file:
+            return self
+        present = [
+            name
+            for name in _LEGACY_PROVIDER_SETTINGS
+            if name in self.model_fields_set
+            and str(
+                getattr(self, name).get_secret_value()
+                if isinstance(getattr(self, name), SecretStr)
+                else getattr(self, name)
+            ).strip()
+        ]
+        if present:
+            message = (
+                f"idp_providers_file is configured together with the single-provider "
+                f"settings {', '.join(sorted(present))}: the providers come from exactly "
+                f"one spelling. Move those values into the providers file, or unset "
+                f"idp_providers_file"
+            )
+            raise ValueError(message)
+        return self
+
+    @model_validator(mode="after")
     def _require_refresh_window_within_provider_session_bound(self) -> Settings:
         """Refuse a refresh window longer than the declared identity-provider session bound.
 
@@ -1414,6 +1476,10 @@ class Settings(BaseSettings):
         named in the refusal, because the remedy is one of the two rather than anything the
         gateway could do.
         """
+        if self.idp_sso_session_max_seconds is None:
+            # Absent only in providers-file mode, where each provider declares its own
+            # bound and the registry checks every one against the refresh window.
+            return self
         if self.gateway_refresh_ttl_seconds > self.idp_sso_session_max_seconds:
             message = (
                 f"gateway_refresh_ttl_seconds ({self.gateway_refresh_ttl_seconds}) "
@@ -1695,7 +1761,27 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("idp_client_secret_file", mode="before")
+    @field_validator("idp_sso_session_max_seconds")
+    @classmethod
+    def _sso_bound_is_required_without_a_providers_file(
+        cls, value: int | None, info: ValidationInfo
+    ) -> int | None:
+        """Require the session bound unless each provider declares its own.
+
+        With no default the gateway cannot start on a guessed bound; in providers-file
+        mode the bound lives in each provider's entry instead.
+        """
+        if value is None and not info.data.get("idp_providers_file"):
+            message = (
+                "idp_sso_session_max_seconds is required: the gateway cannot learn how "
+                "long the identity provider keeps its session refresh token usable, so "
+                "the operator declares it (or configures idp_providers_file, where each "
+                "provider declares its own)"
+            )
+            raise ValueError(message)
+        return value
+
+    @field_validator("idp_client_secret_file", "idp_providers_file", mode="before")
     @classmethod
     def _blank_secret_file_path_is_unset(cls, value: object) -> object:
         """Read a blank secret-file path as unset.

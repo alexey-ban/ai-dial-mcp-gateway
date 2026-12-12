@@ -17,6 +17,7 @@ from gateway.core import CoreClient
 from gateway.custody import CustodyKey, CustodyKeyset
 from gateway.idp import IdentityProviderClient
 from gateway.keys import SigningKey, SigningKeyset, load_signing_keyset
+from gateway.providers import ProviderRegistry
 from gateway.settings import Settings
 from gateway.state import (
     ApprovedClientRegistry,
@@ -50,8 +51,15 @@ class Runtime:
     approved_clients: ApprovedClientRegistry
     client_cache: ClientMetadataCache
     audit: AuditTrail
-    idp: IdentityProviderClient
+    providers: ProviderRegistry
     core: CoreClient
+
+    @property
+    def idp(self) -> IdentityProviderClient:
+        """The sole provider's client (transitional until callers bind a provider)."""
+        client = self.providers.client(self.providers.only_id)
+        assert client is not None  # noqa: S101 - the registry holds its own ids
+        return client
 
     @property
     def signing_key(self) -> SigningKey:
@@ -106,6 +114,6 @@ class Runtime:
             ),
             client_cache=ClientMetadataCache(settings),
             audit=AuditTrail(settings.audit_fact_max_length),
-            idp=IdentityProviderClient(settings),
+            providers=ProviderRegistry.from_settings(settings),
             core=CoreClient(settings),
         )
