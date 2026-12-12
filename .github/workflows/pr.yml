@@ -21,3 +21,37 @@ jobs:
       python-version: "3.12"
       python-package-manager: "uv"
     secrets: inherit
+
+  # Starts the throwaway DIAL Core, Redis and Keycloak and runs the tests marked `core`
+  # against them. Teardown always runs, and Core's logs are printed on failure.
+  core_integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install "uv==0.13.14"
+          uv sync --frozen --all-extras
+      - name: Resolve the Keycloak issuer host
+        # The realm's issuer is http://keycloak:8900/realms/dial, so the runner must
+        # resolve `keycloak` to itself, the same as a developer machine does.
+        run: echo "127.0.0.1 keycloak" | sudo tee -a /etc/hosts
+      - name: Start the stack
+        run: scripts/core.sh up
+      - name: Core tests
+        env:
+          CORE_URL: http://localhost:8181
+        run: uv run --frozen pytest -m core -v
+      - name: Stack logs
+        if: failure()
+        run: scripts/core.sh logs || true
+      - name: Stop the stack
+        if: always()
+        run: scripts/core.sh down

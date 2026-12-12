@@ -1,20 +1,18 @@
 name: Deploy development
 
+# FORK ONLY: disabled. This triggers an internal GitLab deployment pipeline with
+# DEPLOY_* secrets that a fork does not have. The automatic trigger is removed and the
+# job is switched off; restore the `workflow_run` trigger and the original `if:` before
+# merging into the upstream repository.
 on:
   workflow_dispatch: # manual run
-  workflow_run:
-    workflows: ["Release Workflow"]
-    types:
-      - completed
 
 permissions:
   contents: read
 
 jobs:
   gitlab-dev-deploy:
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'development')
+    if: ${{ false }} # FORK ONLY: disabled, see the note at the top of this file.
     uses: epam/ai-dial-ci/.github/workflows/trigger-gitlab-pipeline.yml@6.0.1
     with:
       gitlab-project-id: "3807"

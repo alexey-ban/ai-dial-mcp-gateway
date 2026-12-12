@@ -1,0 +1,88 @@
+{
+  "realm": "dial",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "dial-chat",
+      "name": "DIAL chat (test only; role holder)",
+      "enabled": true,
+      "bearerOnly": true
+    },
+    {
+      "clientId": "core-test-token",
+      "name": "TEST-ONLY client the core tests mint a user token through",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "TEST-ONLY-not-a-real-secret",
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "dial-chat roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "dial-chat",
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true"
+          }
+        },
+        {
+          "name": "project",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "project",
+            "claim.name": "project",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "roles": {
+    "client": {
+      "dial-chat": [
+        {
+          "name": "admin",
+          "description": "TEST-ONLY role granted to the test user"
+        }
+      ]
+    }
+  },
+  "users": [
+    {
+      "username": "test-user",
+      "enabled": true,
+      "email": "test-user@example.invalid",
+      "emailVerified": true,
+      "attributes": {
+        "project": [
+          "test-project"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "TEST-ONLY-not-a-real-password",
+          "temporary": false
+        }
+      ],
+      "clientRoles": {
+        "dial-chat": [
+          "admin"
+        ]
+      },
+      "firstName": "Test",
+      "lastName": "User",
+      "requiredActions": []
+    }
+  ]
+}

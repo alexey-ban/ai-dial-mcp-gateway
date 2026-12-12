@@ -38,6 +38,10 @@ dev = [
     "mypy>=2.4",
     "bandit>=1.9",
     "pip-audit>=2.10",
+    # Transitive via pip-audit (cachecontrol's file cache). filelock 4.2.12 carries
+    # advisories whose fix is 4.3.0, and the blocking pip-audit gate treats a reachable
+    # transitive advisory as a dependency bump's job; the floor clears them.
+    "filelock>=4.3.0",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -97,6 +101,9 @@ python_version = "3.12"
 # not in `files`.
 strict = true
 files = ["gateway", "tests"]
+# `tests/test_leak_check.py` imports the publication leak check from `scripts/`, which is
+# not a package; the path lets mypy resolve that import.
+mypy_path = "scripts"
 warn_unreachable = true
 # Without the plugin, mypy reports every model construction as a call-arg error: it
 # cannot see that `BaseSettings` accepts the `_env_file` keyword or that a field with no
@@ -117,3 +124,8 @@ testpaths = ["tests"]
 # The package is imported from the repository root, so no editable install is needed to
 # run the suite.
 pythonpath = ["."]
+# `--strict-markers` makes a misspelled marker an error rather than a silent no-op.
+addopts = "--strict-markers"
+markers = [
+    "core: runs against a real DIAL Core and Keycloak started by scripts/core.sh; skipped unless CORE_URL is set",
+]

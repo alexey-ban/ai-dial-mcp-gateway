@@ -405,6 +405,7 @@ def test_the_listing_read_url_is_the_fixed_prefix_plus_the_canonical_path() -> N
     # An encoded name is carried as its canonical encoding, never a raw decode.
     settings = make_settings()
     canonical = settings.canonical_path("toolsets/public/a%20b")
+    assert canonical is not None
     assert (
         client.listing_url(canonical)
         == "http://core:8080/openai/toolsets/toolsets/public/a%20b"

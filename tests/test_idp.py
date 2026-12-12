@@ -1443,6 +1443,8 @@ def test_the_default_mode_presents_the_client_secret_under_the_challenge(
 
         bodies = token_request_bodies(router, TOKEN_ENDPOINT)
 
+    verifier_value = verifier.idp_code_verifier
+    assert verifier_value is not None
     # The redirect: the challenge-on query, byte for byte.
     expected_query = urlencode(
         {
@@ -1451,7 +1453,7 @@ def test_the_default_mode_presents_the_client_secret_under_the_challenge(
             "redirect_uri": IDP_REDIRECT_URI,
             "scope": "profile email",
             "state": flow_id,
-            "code_challenge": code_challenge_for(verifier.idp_code_verifier),
+            "code_challenge": code_challenge_for(verifier_value),
             "code_challenge_method": "S256",
         }
     )

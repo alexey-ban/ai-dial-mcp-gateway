@@ -9,19 +9,16 @@ operator's, vendored verbatim in
 redesigned here. This document carries the *adaptation*: how the operator's process
 runs inside this repo's loop. The rulings it encodes are recorded in
 [`docs/production-roadmap.md`](production-roadmap.md) §D1. The operational checklist is
-the local `security-analysis` skill (`.claude/skills/security-analysis/`); this document
+the local `security-analysis` skill (`.agents/skills/security-analysis/`); this document
 is the method that skill implements.
 
-**Why a full SIA on every change.** The vendored SIA instruction's two-step depth dial
-(impact level first; the detailed exercise only if medium/high) exists to ration a
-security *team's* involvement. This repo runs the analysis itself — the SIA is authored
-by the change's own authoring pass (`PROCESS.md`'s roles: authoring is an opus
-subagent) inside the change folder — so there is no involvement to ration. The analysis
-runs in full every time; the impact level is still evaluated and recorded, and it sets
-the security review gate's depth, never whether the analysis happens. The point of
-running it every time is not ceremony: **the SIA's essence is keeping the threat model
-current with every change**, and a threat model that lags the code is a record of a
-system that no longer exists.
+**When the SIA runs.** The SIA is run once a feature is complete, and only when the
+developer accepts the agent's proposal to run it; an agent never starts it unprompted.
+The vendored SIA instruction's two-step depth dial (impact level first; the detailed
+exercise only if medium/high) is not used: once the analysis runs, it runs in full, and
+the impact level is evaluated and recorded to set the depth of the security review. The
+point is not ceremony: **the SIA's essence is keeping the threat model current**, and a
+threat model that lags the code is a record of a system that no longer exists.
 
 ## 1. Vocabulary — the mapping is normative
 
@@ -75,17 +72,17 @@ order is the point (`production-roadmap.md` §D1):
 4. **Update the threat model.** New threats, changed dispositions, and re-judged
    residuals land in `docs/threat-model.md`. Until the baseline exists (the D2
    workstream), they land in the change's `design.md` as the baseline's input; from the
-   baseline on, every change updates the affected entries directly — the standing rule
+   baseline on, an SIA updates the affected entries directly — the standing rule
    (`production-roadmap.md` §D3).
-5. **Then implement.** The security review gate (`CLAUDE.md` gate 4 / `PROCESS.md`
-   step 8) reviews the implementation diff against exactly the two artifacts this
-   order produced: the change's SIA and the threat model. That is the conformance
-   requirement: **if a reviewer cannot run that gate from what the SIA produced, the
-   SIA is non-conforming** and is fixed before implementation proceeds.
+5. **Then review.** The security review (done by a separate agent from the implementer)
+   reviews the implementation diff against exactly the two artifacts this order
+   produced: the change's SIA and the threat model. That is the conformance
+   requirement: **if a reviewer cannot run that review from what the SIA produced, the
+   SIA is non-conforming** and is fixed.
 
 ## 4. What "full" means — proportional enumeration
 
-The vendored instruction's depth dial is not used (§ "Why a full SIA on every change");
+The vendored instruction's depth dial is not used (see "When the SIA runs");
 "full" therefore does not scale by impact level. It scales by what the change touches —
 proportional enumeration, not a fixed page count:
 
@@ -145,7 +142,7 @@ real users) is D3's closing pass, and its verdicts land in the same threat model
 (`production-roadmap.md` §D2, §D3). A baseline run therefore holds each residual at its
 accepting condition as recorded; it neither anticipates the production shape nor treats a
 production-shape change as a re-open trigger. From the baseline on, the standing rule is
-that every change updates the threat model's affected entries as part of its own SIA
+that an SIA updates the threat model's affected entries as part of its own run
 (`production-roadmap.md` §D3).
 
 Mis-use cases belong to enumeration in every shape, per the vendored SIA instruction: a
@@ -163,9 +160,8 @@ order:
    vendored instruction's opening step).
 2. **Impact level, with reasons** — no / low / medium / high, judged on which sensitive
    assets are involved and how exposed they are to confidentiality/integrity/availability
-   attacks once the change lands. Always recorded. It sets the security review gate's
-   depth — a "no impact" level is exactly the claim `CLAUDE.md` gate 4 exists to
-   *falsify* — and never gates the exercise.
+   attacks once the change lands. Always recorded. It sets the depth of the security
+   review and never gates the exercise.
 3. **Invariant ruling table** — one row per never-cut invariant (§2).
 4. **Threat tables, per touched entry point** — the vendored structure, exactly:
    *attack surface entry point for the component, attack type category (use only
@@ -278,4 +274,4 @@ agent-freshness rule applied to this method itself (`production-roadmap.md` §D1
 The `security-analysis` skill is a local Claude Code skill — a checklist a session runs
 while authoring. Nothing in this method wires into CI: machine enforcement in the
 pipeline is the static tier's leak check, a separate workstream; the SIA's own
-enforcement is the review gates that read what it produced (§3 step 5, §5).
+enforcement is the security review that reads what it produced (§3 step 5, §5).

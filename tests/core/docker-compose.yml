@@ -1,0 +1,124 @@
+# A throwaway DIAL Core, Redis and Keycloak for testing the gateway's Core-facing legs.
+# Started by `scripts/core.sh up` under its own project name, so its network
+# (`dial-mcp-gateway-test_default`) cannot collide with a real DIAL instance. Everything
+# here is test-only: plain http, dummy values, nothing a deployment should copy.
+#
+# The gateway itself is not part of this stack: it runs from source, so the tests exercise
+# the working tree. Core reaches the gateway's JWKS through `host.docker.internal`.
+
+name: dial-mcp-gateway-test
+
+services:
+  redis:
+    image: valkey/valkey:8.1.4-alpine
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # The identity provider. The issuer string is the same on the host, inside this network
+  # and in the devcontainer (`keycloak` resolves everywhere), so the port is the same
+  # inside and outside the container rather than remapped.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HTTP_PORT: "8900"
+      KC_HOSTNAME: http://keycloak:8900
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "false"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change-me}
+    ports:
+      - "${CORE_BIND:-0.0.0.0}:8900:8900"
+    volumes:
+      - ./realm-dial.json:/opt/keycloak/data/import/realm-dial.json:ro
+    networks:
+      default:
+        aliases: [keycloak]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - exec 3<>/dev/tcp/127.0.0.1/8900 && printf 'GET /realms/dial HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3 | grep -q ' 200 '
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  # A keyless MCP upstream for the application resource the tests register.
+  mcp-fixture:
+    image: node:22-alpine
+    command:
+      - node
+      - -e
+      - |
+        const http = require("http");
+        http.createServer((req, res) => {
+          let body = "";
+          req.on("data", (c) => { body += c; });
+          req.on("end", () => {
+            let p = {};
+            try { p = JSON.parse(body || "{}"); } catch (e) { p = {}; }
+            let result = {};
+            if (p.method === "initialize") {
+              result = { protocolVersion: "2025-06-18", capabilities: { tools: {} },
+                serverInfo: { name: "mcp-fixture", version: "0.1.0" } };
+            } else if (p.method === "tools/list") {
+              result = { tools: [{ name: "echo", description: "Echo a value back",
+                inputSchema: { type: "object" } }] };
+            }
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: p.id ?? null, result }));
+          });
+        }).listen(9000, "0.0.0.0");
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - require("http").request({host:"127.0.0.1",port:9000,path:"/mcp",method:"POST"},(r)=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1)).end("{}")
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  core:
+    image: epam/ai-dial-core:${CORE_VERSION:-0.51.2}
+    depends_on:
+      redis: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      mcp-fixture: {condition: service_healthy}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${CORE_BIND:-0.0.0.0}:${CORE_PORT:-8181}:8080"
+    volumes:
+      - ./core/aidial.config.json:/opt/config/aidial.config.json:ro
+    environment:
+      aidial.config.files: '["/opt/config/aidial.config.json"]'
+      # Core encrypts the credentials it stores for toolsets with a secret and a salt and
+      # refuses to start without them. Throwaway values for this test stack only.
+      aidial.encryption.secret: TEST-ONLY-not-a-real-secret
+      aidial.encryption.key: TEST-ONLY-not-a-real-salt
+      aidial.redis.singleServerConfig.address: "redis://redis:6379"
+      # Keycloak: the identity provider the gateway federates to. Every entry needs an
+      # issuerPattern once there is more than one provider.
+      # The platform bucket accepts writes from callers holding the admin role.
+      aidial.access.admin.rules: '[{"function":"EQUAL","source":"roles","targets":["admin"]}]'
+      aidial.identityProviders.keycloak.jwksUrl: http://keycloak:8900/realms/dial/protocol/openid-connect/certs
+      aidial.identityProviders.keycloak.issuerPattern: '^http://keycloak:8900/realms/dial$$'
+      aidial.identityProviders.keycloak.rolePath: roles
+      aidial.identityProviders.keycloak.costObjectPath: project
+      # The gateway, running from source on the host (or in the devcontainer, reached
+      # through the host-gateway alias): Core fetches its JWKS to validate its tokens.
+      aidial.identityProviders.dial-mcp-proxy.jwksUrl: http://host.docker.internal:8091/dial/jwks.json
+      aidial.identityProviders.dial-mcp-proxy.issuerPattern: '^http://localhost:8090$$'
+      aidial.identityProviders.dial-mcp-proxy.rolePath: roles
+      aidial.identityProviders.dial-mcp-proxy.costObjectPath: project
+      aidial.identityProviders.dial-mcp-proxy.audience: dial-mcp-proxy
+      # The gateway as the authorization server, and the three callbacks with the gateway's
+      # own first.
+      aidial.toolsets.security.authorizationServers: '["http://localhost:8090"]'
+      aidial.toolsets.security.allowedRedirectUris: '["http://localhost:8090/dial/callback/upstream","http://localhost:3000/auth/toolset-signin","http://localhost:3001/toolset-signin"]'
+    # No container health probe: the image ships no probe tool, so `scripts/core.sh up`
+    # waits on `GET /health` through the published port instead.

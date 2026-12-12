@@ -1035,9 +1035,10 @@ def test_the_entry_point_asks_uvicorn_for_no_access_log(
     # environment this test builds carries one; the test's subject is the uvicorn
     # arguments, not the secret.
     monkeypatch.setenv("IDP_CLIENT_SECRET", "the-client-secret")
+    # FAKE TEST CREDENTIAL - not a real secret
     monkeypatch.setenv(
         "GATEWAY_CUSTODY_KEYS",
-        '{"test-key": "hBTyfI0jIFOjTF0JSNsGVO586Eqiz93EkdncC7bvB4A="}',
+        '{"test-key": "hBTyfI0jIFOjTF0JSNsGVO586Eqiz93EkdncC7bvB4A="}',  # gitleaks:allow
     )
 
     main()

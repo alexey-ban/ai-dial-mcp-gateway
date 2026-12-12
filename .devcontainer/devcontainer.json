@@ -1,0 +1,44 @@
+{
+  "name": "ai-dial-mcp-gateway (docker)",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/${localWorkspaceFolderBasename},type=bind,consistency=cached",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "mounts": [
+    "source=ai-dial-mcp-gateway-home,target=/opt/dev-home,type=volume",
+    "source=${localEnv:HOME}/.claude,target=/opt/dev-home/.claude,type=bind",
+    "source=${localEnv:HOME}/.claude.json,target=/opt/dev-home/.claude.json,type=bind",
+    "source=${localEnv:HOME}/.agents,target=/opt/dev-home/.agents,type=bind,readonly"
+  ],
+  "remoteUser": "node",
+  "runArgs": [
+    "--env-file",
+    "${localEnv:HOME}/devcontainer.env",
+    "--add-host=host.docker.internal:host-gateway",
+    "--add-host=keycloak:host-gateway"
+  ],
+  "remoteEnv": { "SSH_AUTH_SOCK": null },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "charliermarsh.ruff",
+        "redhat.vscode-yaml",
+        "davidanson.vscode-markdownlint"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/dev-home/venv/bin/python",
+        "python.testing.pytestEnabled": true,
+        "python.testing.pytestArgs": ["tests"],
+        "[python]": {
+          "editor.defaultFormatter": "charliermarsh.ruff",
+          "editor.formatOnSave": true
+        }
+      }
+    }
+  }
+}
