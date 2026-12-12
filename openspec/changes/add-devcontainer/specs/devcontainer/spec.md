@@ -215,7 +215,7 @@ be checked against its publisher's checksum before use.
 
 #### Scenario: Installed versions match the declared pins
 
-- **WHEN** the built image's `claude --version`, `openspec --version`, `trivy --version`, `gh --version`, `uv --version`, and `node --version` are run
+- **WHEN** the built image's `claude --version`, `openspec --version`, `trivy --version`, `gitleaks version`, `gh --version`, `uv --version`, and `node --version` are run
 - **THEN** each version equals the one the Dockerfile declares
 
 #### Scenario: A checksum mismatch fails the build
@@ -250,7 +250,7 @@ Setup MUST NOT create a virtualenv in the workspace or modify the host's.
 
 After setup, the container MUST provide the static-gate tools `ruff`, `mypy`, `bandit`,
 and `pip-audit`, and the test runner `pytest`, from the home-volume virtualenv. It MUST
-provide `trivy`, `openspec`, `claude`, and `gh` on the `PATH`. Every gate except those
+provide `trivy`, `gitleaks`, `openspec`, `claude`, and `gh` on the `PATH`. Every gate except those
 that need a Docker daemon runs inside the container.
 
 #### Scenario: The gate tools resolve from the home-volume virtualenv
@@ -260,7 +260,7 @@ that need a Docker daemon runs inside the container.
 
 #### Scenario: The other tools answer on the PATH
 
-- **WHEN** a shell in the set-up container runs `--version` on each of `trivy`, `openspec`, `claude`, and `gh`
+- **WHEN** a shell in the set-up container runs `--version` on each of `trivy`, `openspec`, `claude`, and `gh`, and `gitleaks version`
 - **THEN** each exits 0
 
 ### Requirement: The devcontainer's operating rules are documented in two places

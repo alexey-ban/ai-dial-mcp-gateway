@@ -1,0 +1,27 @@
+# Gitleaks configuration: the default ruleset plus a narrow allowlist.
+# Fake test credentials are waived inline with `# gitleaks:allow` (see AGENTS.md); only
+# recorded evidence, which quotes tool output verbatim, is waived by path here.
+
+title = "ai-dial-mcp-gateway"
+
+[extend]
+useDefault = true
+
+# Recorded probe and gate output. It quotes public JWKS key ids, "derived from X -> Y"
+# comparisons, audit-log token ids and error text that mentions a PEM header without any
+# key body. None of it is credential material. The waiver covers every rule in these
+# folders, so new evidence must be reviewed for secrets before it is committed.
+[[allowlists]]
+description = "Recorded evidence quoting non-secret identifiers"
+paths = [
+  '''docs/evidence/''',
+  '''openspec/changes/archive/[^/]+/evidence/''',
+]
+
+# The same fake custody key was committed to tests/test_audit.py before it carried an
+# inline marker. Matches that one fixture line, in that file only.
+[[allowlists]]
+description = "Fake custody key fixture in tests/test_audit.py (history)"
+paths = ['''^tests/test_audit\.py$''']
+regexTarget = "line"
+regexes = ['''"test-key":''']

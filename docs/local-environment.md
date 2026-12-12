@@ -266,7 +266,7 @@ before its positive one (a gateway-signed token must resolve a real identity).
 ## Devcontainer
 
 `.devcontainer/` defines a development container with the Python toolchain, `uv`, Node,
-Claude Code, OpenSpec, Trivy and `gh`. Open the repository in VS Code and run
+Claude Code, OpenSpec, Trivy, Gitleaks and `gh`. Open the repository in VS Code and run
 **Dev Containers: Reopen in Container**. `AGENTS.md` is the short guide for working in it.
 
 **What runs where.** The container has no Docker daemon, socket or CLI. Anything that

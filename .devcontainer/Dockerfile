@@ -8,6 +8,7 @@ ARG PYTHON_VERSION=3.12.16
 ARG NODE_VERSION=26.13.1
 ARG TRIVY_VERSION=0.77.0
 ARG GH_VERSION=2.106.1
+ARG GITLEAKS_VERSION=8.28.0
 ARG UV_VERSION=0.13.14
 ARG CLAUDE_CODE_VERSION=2.1.341
 ARG OPENSPEC_VERSION=2.3.0
@@ -23,6 +24,7 @@ FROM aquasec/trivy:${TRIVY_VERSION} AS trivy
 FROM python:${PYTHON_VERSION}-slim
 
 ARG GH_VERSION
+ARG GITLEAKS_VERSION
 ARG UV_VERSION
 ARG CLAUDE_CODE_VERSION
 ARG OPENSPEC_VERSION
@@ -54,6 +56,18 @@ RUN set -eu; \
     curl -fsSL "${base}/gh_${GH_VERSION}_checksums.txt" -o checksums.txt; \
     grep " ${asset}\$" checksums.txt | sha256sum -c -; \
     tar -xz --strip-components=2 -C /usr/local/bin -f "${asset}" "gh_${GH_VERSION}_linux_amd64/bin/gh"; \
+    rm -f "${asset}" checksums.txt
+
+# Gitleaks scans the working tree and git history for committed credentials. Verified
+# against the release's published checksum list, like the gh download above.
+RUN set -eu; \
+    asset="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"; \
+    base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"; \
+    cd /tmp; \
+    curl -fsSLO "${base}/${asset}"; \
+    curl -fsSL "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o checksums.txt; \
+    grep " ${asset}\$" checksums.txt | sha256sum -c -; \
+    tar -xz -C /usr/local/bin -f "${asset}" gitleaks; \
     rm -f "${asset}" checksums.txt
 
 RUN pip install --no-cache-dir "uv==${UV_VERSION}"
