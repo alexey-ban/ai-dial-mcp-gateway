@@ -628,7 +628,8 @@ class Settings(BaseSettings):
     # The same entries given as environment variables (see `_ProviderEntriesSource`): one
     # object per provider id, validated by `gateway.providers` when the registry is built.
     idp_providers: Annotated[dict[str, dict[str, Any]], NoDecode] = Field(
-        default_factory=dict, validation_alias=AliasChoices("idp_provider_entries")
+        default_factory=dict,
+        validation_alias=AliasChoices("idp_providers_from_source_only"),
     )
 
     idp_sso_session_max_seconds: int | None = Field(

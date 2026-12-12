@@ -52,15 +52,37 @@ class SubjectCollisionError(ValueError):
     """A provider asserted a `sub` that would mint another provider's prefixed identity."""
 
 
-def _issuer_key(issuer: str) -> tuple[str, str, int | None, str]:
-    """An issuer reduced to what identifies it: scheme and host lowercased, a default port
-    dropped, and no trailing slash, so two spellings of one issuer compare equal."""
+_UNRESERVED_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+
+
+def _decode_unreserved(path: str) -> str:
+    """Decode percent-escapes of unreserved characters, which name the same path."""
+
+    def one(match: re.Match[str]) -> str:
+        char = chr(int(match.group(1), 16))
+        return (
+            char if re.fullmatch(r"[A-Za-z0-9._~-]", char) else match.group(0).upper()
+        )
+
+    return _UNRESERVED_ESCAPE.sub(one, path)
+
+
+def _issuer_key(issuer: str, provider: str) -> tuple[str, str, int | None, str]:
+    """An issuer reduced to what identifies it: scheme and host lowercased (a trailing dot
+    on the host dropped), a default port dropped, escapes of unreserved path characters
+    decoded and no trailing slash, so two spellings of one issuer compare equal."""
     parts = urlsplit(issuer)
     scheme = parts.scheme.lower()
-    port = parts.port
+    try:
+        port = parts.port
+    except ValueError:
+        raise _refuse(
+            provider, "the issuer's port is not a valid port number"
+        ) from None
     if port == _DEFAULT_PORTS.get(scheme):
         port = None
-    return scheme, (parts.hostname or "").lower(), port, parts.path.rstrip("/")
+    host = (parts.hostname or "").lower().rstrip(".")
+    return scheme, host, port, _decode_unreserved(parts.path).rstrip("/")
 
 
 class _RepeatedKeyError(ValueError):
@@ -338,7 +360,7 @@ class ProviderRegistry:
             if config.id in seen_ids:
                 message = f"duplicate identity provider id {config.id!r}"
                 raise ProviderConfigError(message)
-            issuer = _issuer_key(config.issuer)
+            issuer = _issuer_key(config.issuer, config.id)
             if issuer in seen_issuers:
                 message = (
                     f"identity provider {config.id!r} repeats an issuer another "

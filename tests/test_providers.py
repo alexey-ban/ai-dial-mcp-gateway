@@ -270,6 +270,8 @@ def test_a_bare_provider_cannot_assert_a_subject_that_starts_with_a_prefix(
         "HTTPS://IDP-B.EXAMPLE.COM/realms/b",
         "https://idp-b.example.com:443/realms/b/",
         "https://idp-b.example.com/realms/b//",
+        "https://idp-b.example.com./realms/b",
+        "https://idp-b.example.com/realms/%62",
     ],
 )
 def test_duplicate_issuers_are_found_across_spellings(
@@ -617,3 +619,30 @@ def test_an_id_with_underscores_is_split_from_its_field_name(
 
     assert list(settings.idp_providers) == ["my_corp"]
     assert ProviderRegistry.from_settings(settings).ids == ("my_corp",)
+
+
+def test_an_out_of_range_issuer_port_is_refused_naming_the_provider(
+    tmp_path: Path,
+) -> None:
+    settings = settings_without_legacy(
+        tmp_path, [entry(tmp_path, "a", "https://idp-a.example.com:99999/realms/a")]
+    )
+
+    with pytest.raises(ProviderConfigError, match=r"'a'.*port"):
+        ProviderRegistry.from_settings(settings)
+
+
+def test_a_stray_provider_entries_variable_does_not_drop_the_providers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_idp_env(monkeypatch)
+    set_provider_env(monkeypatch, tmp_path, "a", ISSUER_A)
+    monkeypatch.setenv("IDP_PROVIDER_ENTRIES", "")
+
+    settings = Settings(
+        _env_file=None,
+        roles_source_path="roles",
+        gateway_custody_keys={CUSTODY_KEY_ID: CUSTODY_KEY_B64},
+    )
+
+    assert ProviderRegistry.from_settings(settings).ids == ("a",)
