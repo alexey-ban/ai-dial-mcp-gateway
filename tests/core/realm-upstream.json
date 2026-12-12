@@ -1,0 +1,44 @@
+{
+  "realm": "upstream",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "components": {
+    "org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy": [
+      {
+        "name": "Trusted Hosts (test only; Core only)",
+        "providerId": "trusted-hosts",
+        "subType": "anonymous",
+        "config": {
+          "trusted-hosts": [
+            "core"
+          ],
+          "host-sending-registration-request-must-match": [
+            "true"
+          ],
+          "client-uris-must-match": [
+            "false"
+          ]
+        }
+      }
+    ]
+  },
+  "users": [
+    {
+      "username": "upstream-user",
+      "enabled": true,
+      "email": "upstream-user@example.invalid",
+      "emailVerified": true,
+      "firstName": "Upstream",
+      "lastName": "User",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "TEST-ONLY-not-a-real-password",
+          "temporary": false
+        }
+      ],
+      "requiredActions": []
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+# The developer's overlay on the test stack's `workspace` service
+# (`tests/core/docker-compose.yml`): the full `dev` image and the personal state the
+# container holds. The stack itself, the workspace mount and the router are defined once in
+# the base file, so CI runs the same services. Host paths are named only through HOME.
+services:
+  workspace:
+    build:
+      target: dev
+    # The explicit `localhost/` registry keeps the name stable across Docker and Podman:
+    # Podman stores an unqualified name under `docker.io/library/`, which the Dev Containers
+    # UID-update step (it builds `FROM localhost/<image>`) then cannot find.
+    image: localhost/dial-mcp-gateway-workspace:dev
+    # The developer's own optional values (git identity, GH_TOKEN), outside the workspace.
+    # The file must exist; an empty one is fine.
+    env_file:
+      - ${HOME}/devcontainer.env
+    volumes:
+      # The rest of the home directory is a named volume; the Claude Code state lands in it.
+      # The skills are read-only; sessions and credentials are written back.
+      - ai-dial-mcp-gateway-home:/opt/dev-home
+      - ${HOME}/.claude:/opt/dev-home/.claude
+      - ${HOME}/.claude.json:/opt/dev-home/.claude.json
+      - ${HOME}/.agents:/opt/dev-home/.agents:ro
+
+volumes:
+  ai-dial-mcp-gateway-home:

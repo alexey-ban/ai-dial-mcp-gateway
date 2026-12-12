@@ -269,12 +269,15 @@ before its positive one (a gateway-signed token must resolve a real identity).
 Claude Code, OpenSpec, Trivy, Gitleaks and `gh`. Open the repository in VS Code and run
 **Dev Containers: Reopen in Container**. `AGENTS.md` is the short guide for working in it.
 
-**What runs where.** The container has no Docker daemon, socket or CLI. Anything that
-needs Docker — the compose-boot gate and the local Core, Redis and Keycloak stack — runs
-on the host. `host.docker.internal` and `keycloak` resolve to the host from inside the
-container, so a stack started there is reachable under the same names. Bind host-run
-services the container should not reach to loopback. Trivy runs directly in the
-container; a gate's evidence of record does not come from container tools alone.
+**What runs where.** The container has no Docker daemon, socket or CLI. It is the
+`workspace` service of the Core test stack (`tests/core/docker-compose.yml`), so opening it
+starts the stack through the editor's own engine, and the stack's service names (`core`,
+`keycloak`, `workspace`) resolve inside it. `.devcontainer/docker-compose.yml` overlays the
+personal parts (the `dev` image target, home volume, Claude Code state mounts, the env
+file); `.devcontainer/ci/devcontainer.json` names the same stack with the smaller `test`
+image target for CI. The compose-boot gate needs a daemon and runs in CI. Trivy runs
+directly in the container; a gate's evidence of record does not come from container tools
+alone.
 
 **Virtualenv.** The Python virtualenv is `/opt/dev-home/venv`, in the home volume and
 outside the workspace. The checkout is shared with the host, and a virtualenv built for
@@ -308,41 +311,65 @@ and rebuild.
 host's. Copy the host folder to the name encoded from `/workspaces/<repository-folder>`
 once, then `claude --resume`.
 
-## Throwaway Core stack (Core, Redis, Keycloak)
+## Throwaway Core stack (Core, Redis, Keycloak, upstream fixture, router)
 
-`scripts/core.sh` starts a throwaway DIAL Core, Redis and Keycloak from
-`tests/core/docker-compose.yml`, under the compose project `dial-mcp-gateway-test`. It
-needs Docker, so run it **on the host**; the devcontainer has none and reaches the stack
-through `host.docker.internal` and the `keycloak` alias.
+`tests/core/docker-compose.yml` defines a throwaway DIAL Core, Redis, Keycloak, two MCP
+fixtures, the `workspace` service (the devcontainer, see above) and the repository's router,
+under the compose project `dial-mcp-gateway-test`. Opening the devcontainer starts all of it;
+without the editor, `docker compose -f tests/core/docker-compose.yml up -d --wait` on a host
+does the same.
 
 ```
-scripts/core.sh up      # start, wait for health, create the gateway's Keycloak client
-scripts/core.sh down    # remove containers, networks and volumes
-scripts/core.sh logs    # recent logs
+scripts/core.sh up      # in the workspace: wait for health, seed .env, create the gateway's client
+scripts/core.sh down    # on the host: remove containers, networks and volumes
+scripts/core.sh logs    # on the host: recent logs
 scripts/core.sh url     # the Core base URL
 ```
 
-- **Ports.** Core is published on port 8181 (`CORE_PORT`), Keycloak on 8900, on every
-  interface (`CORE_BIND`, default `0.0.0.0`), so the devcontainer reaches them through
-  `host.docker.internal` and the `keycloak` alias. The stack is a throwaway: the Keycloak
-  administrator password is generated and its test user has a dummy password, so anyone on
-  the network can use it while it runs. Set `CORE_BIND=127.0.0.1` on an untrusted network
-  and `down` the stack when you are done.
+`up` starts no container: it bootstraps a running stack, needs no engine, and is safe to
+repeat. The devcontainer runs it each time it starts.
+
+- **Services.** Besides Core, Redis and the `dial` realm, the stack holds:
+  - a second Keycloak realm, `upstream`, imported from `tests/core/realm-upstream.json`.
+    It plays the third-party authorization server: discovery, dynamic client registration
+    (anonymous, with the trusted-hosts policy narrowed to the `core` host and client-URI
+    matching off so Core's registration is admitted; never copy that policy), authorize and token, and one seeded user;
+  - `mcp-oauth-fixture`, an MCP upstream that answers 401 with resource metadata naming
+    the `upstream` realm and serves `tools/list` only to a bearer token whose signature,
+    issuer and expiry it verified;
+  - `mcp-fixture`, the keyless application upstream;
+  - `workspace`, the development container: it mounts the working tree, runs the gateway
+    from source on port 8091 (the tests start it) and runs the tests; Core fetches the
+    gateway's keys from it at `http://workspace:8091/dial/jwks.json`; and
+  - `router`, this repository's own nginx, **unmodified**, sharing the workspace's network
+    namespace as in the real deployment (it dials the gateway at `127.0.0.1:8091`) and
+    publishing port 8090. Port 8091 is not published.
+- **`.env`.** `up` writes the stack's values into the gitignored `.env` while they are
+  missing or still placeholders, and never prints them: the identity-provider profile
+  (`IDP_ISSUER`, `IDP_BACKCHANNEL_BASE_URL`), the Keycloak administrator credential, and a
+  generated gateway client secret, signing key and custody key. The provisioning script sets
+  the realm client's secret to the same value.
+- **The router's rate limit.** The router's published port reaches the gateway from one local
+  address, so its per-source limit counts one source; the tests raise the gateway's own bound
+  for that reason.
+- **Ports.** Core (8181), Keycloak (8900) and the router (8090) are published to the host on
+  loopback (`CORE_BIND`, default `127.0.0.1`), for browsing; the tests and the gateway use
+  service names and need no published port. The stack is a throwaway: the Keycloak
+  administrator password is a fixed test value in the compose file, and the test user has a
+  dummy password, so set `CORE_BIND` to a wider address only on a network you trust, and
+  `down` the stack when you are done.
 - **Core version.** `CORE_VERSION`, default `0.51.2`.
-- **Issuer.** `http://keycloak:8900/realms/dial`. `keycloak` must resolve to the host: a
-  hosts entry on the host, the devcontainer's built-in alias inside it. The gateway profile
-  sets `IDP_ISSUER` to that and `IDP_BACKCHANNEL_BASE_URL` to the same origin.
-- **Credentials.** The realm export holds test-only dummy values. The Keycloak
-  administrator password comes from `KEYCLOAK_ADMIN_PASSWORD` in `.env`; when that is empty
-  or a placeholder, `up` generates one into the gitignored `.env` and never prints it.
-- **Running this repository's own stack against it.** Besides the network line below, set
-  `IDP_ISSUER=http://keycloak:8900/realms/dial`,
-  `IDP_BACKCHANNEL_BASE_URL=http://keycloak:8900` and `DIAL_CORE_BASE_URL=http://core:8080`
-  in `.env`, and generate a `GATEWAY_SIGNING_KEY` and `GATEWAY_CUSTODY_KEYS` (the example
-  file's placeholders are refused at startup). `IDP_CLIENT_SECRET` is written by `up`.
+- **Issuer.** `http://keycloak:8900/realms/dial`, the same string inside the stack. The
+  gateway profile sets `IDP_ISSUER` to that and `IDP_BACKCHANNEL_BASE_URL` to the same
+  origin.
+- **Credentials.** The realm exports hold test-only dummy values, and the Keycloak
+  administrator password is a fixed fake in the compose file; `up` copies it into `.env` for
+  the provisioning script.
 - **Joining the gateway's compose project.** `up` prints the line
   `DIAL_COMPOSE_NETWORK=dial-mcp-gateway-test_default` to put in `.env`.
-- **External Core.** With `CORE_URL` set, or no container engine reachable, `up` only
-  waits for that Core's `/health`, and `down` removes nothing.
-- **Tests.** `CORE_URL=http://localhost:8181 pytest -m core`. Without `CORE_URL` the
-  `tests/core/` directory is skipped.
+- **Tests.** In the devcontainer: `scripts/core.sh up`, then
+  `CORE_URL=http://core:8080 pytest -m core`. Without `CORE_URL` the `tests/core/` directory
+  is skipped. The tests start the gateway from the working tree for the session, register
+  the OAuth-protected toolset in Core, and drive both logins (the `dial` realm's and the
+  `upstream` realm's) over HTTP with no browser. They cover Core's trust of the gateway's
+  keys, discovery and dynamic registration, and the full sign-in through to `tools/list`.

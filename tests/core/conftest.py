@@ -8,12 +8,18 @@ every contributor without the stack) never touches the network. Start the stack 
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
 
 import httpx
 import pytest
 
 # The Keycloak origin the stack's realm issues tokens for. The same string is the issuer on
 # the host, inside the compose network and in the devcontainer.
+HTTP_OK = 200
 KEYCLOAK_URL = os.environ.get("CORE_TEST_KEYCLOAK_URL", "http://keycloak:8900")
 TOKEN_CLIENT = "core-test-token"
 # The realm export's own dummy values; they are test fixtures, not credentials.
@@ -23,6 +29,19 @@ TEST_PASSWORD = "TEST-ONLY-not-a-real-password"
 
 APP_NAME = "mcp-fixture"
 APP_ENDPOINT = "http://mcp-fixture:9000/mcp"
+
+# The OAuth-protected upstream the toolset points at, and the realm that protects it.
+TOOLSET_NAME = "oauth-fixture"
+TOOLSET_ENDPOINT = "http://mcp-oauth-fixture:9100/mcp"
+UPSTREAM_USER = "upstream-user"
+
+# The gateway's public origin: the issuer Core trusts and the origin every discovery
+# document names. The stack's router, which shares this container's network namespace,
+# serves it, so it is reachable here as `localhost`. The gateway itself listens on 8091.
+GATEWAY_ORIGIN = "http://localhost:8090"
+GATEWAY_INTERNAL_URL = "http://127.0.0.1:8091"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+GATEWAY_WAIT_SECONDS = 60
 
 
 def pytest_collection_modifyitems(
@@ -79,3 +98,98 @@ def registered_app(core_url: str, user_token: str) -> str:
     )
     assert response.status_code in (200, 201), response.text
     return APP_NAME
+
+
+@pytest.fixture(scope="session")
+def gateway(core_url: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """The gateway, run from the working tree for the session, behind the stack's router.
+
+    The router shares this container's network namespace, so it reaches the gateway on
+    loopback and Core reaches it by the `workspace` service name. The process reads the
+    gitignored `.env` that `scripts/core.sh up` seeded; the values set here are the ones the
+    tests depend on regardless of that file. It is always stopped at session end. Yields the
+    gateway's public origin, which the router serves.
+    """
+    if not (REPO_ROOT / ".env").exists():
+        pytest.fail(".env is missing: run scripts/core.sh up first")
+    workdir = tmp_path_factory.mktemp("gateway")
+    log_path = workdir / "gateway.log"
+    env = {
+        **os.environ,
+        "DIAL_CORE_BASE_URL": core_url,
+        "GATEWAY_PUBLIC_ORIGIN": GATEWAY_ORIGIN,
+        "GATEWAY_INTERNAL_PORT": "8091",
+        "DCR_ENABLED": "true",
+        "DCR_STORE_PATH": str(workdir / "dcr.json"),
+        # The router's published port reaches the gateway from one local address, so the
+        # per-source bound would count the whole suite against a single source.
+        "GATEWAY_RATE_PER_SOURCE_PER_MINUTE": "600",
+    }
+    with log_path.open("wb") as log:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "gateway"],
+            cwd=REPO_ROOT,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            _wait_for_gateway(process, log_path)
+            yield GATEWAY_ORIGIN
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def _wait_for_gateway(process: subprocess.Popen[bytes], log_path: Path) -> None:
+    probes = (f"{GATEWAY_INTERNAL_URL}/healthz", f"{GATEWAY_ORIGIN}/healthz")
+    deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            tail = log_path.read_text(errors="replace")[-2000:]
+            pytest.fail(f"the gateway exited with {process.returncode}:\n{tail}")
+        try:
+            if all(httpx.get(url, timeout=3).status_code == HTTP_OK for url in probes):
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(1)
+    tail = log_path.read_text(errors="replace")[-2000:]
+    pytest.fail(
+        f"the gateway did not answer at {probes} within {GATEWAY_WAIT_SECONDS}s:\n{tail}"
+    )
+
+
+@pytest.fixture(scope="session")
+def registered_toolset(core_url: str, user_token: str) -> str:
+    """Register the OAuth-protected fixture as a toolset, idempotently.
+
+    The write is a fresh create each time so Core repeats its client registration at the
+    upstream realm. Core stores the first allowlisted redirect URI as the toolset's own, so
+    the gateway's upstream callback must come first there; the stack's configuration
+    carries it first.
+    """
+    url = f"{core_url}/v1/toolsets/platform/{TOOLSET_NAME}"
+    headers = {"Authorization": f"Bearer {user_token}"}
+    httpx.delete(url, headers=headers, timeout=30)
+    response = httpx.put(
+        url,
+        headers={**headers, "If-None-Match": "*"},
+        json={
+            "display_name": "OAuth MCP fixture (test only)",
+            "endpoint": TOOLSET_ENDPOINT,
+            "transport": "HTTP",
+            "description": "An OAuth-protected MCP upstream for the core tests",
+            "auth_settings": {
+                "authentication_type": "OAUTH",
+                "redirect_uri": f"{GATEWAY_ORIGIN}/dial/callback/upstream",
+            },
+        },
+        timeout=120,
+    )
+    assert response.status_code in (200, 201), response.text
+    return TOOLSET_NAME

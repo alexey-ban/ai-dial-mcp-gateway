@@ -1,0 +1,9 @@
+{
+  "name": "ai-dial-mcp-gateway (CI)",
+  "dockerComposeFile": ["../../tests/core/docker-compose.yml"],
+  "service": "workspace",
+  "workspaceFolder": "/workspaces/ai-dial-mcp-gateway",
+  "shutdownAction": "none",
+  "remoteUser": "node",
+  "postCreateCommand": "bash .devcontainer/post-create.sh"
+}
