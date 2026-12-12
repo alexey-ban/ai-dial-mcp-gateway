@@ -26,7 +26,7 @@
 
 ## 4. CI and documentation
 
-- [ ] 4.1 Replace the `core_integration` job with the `devcontainers/ci` action (pinned by commit SHA) running the CI configuration, `core.sh up` and `pytest -m core`, with failure logs and an always-run teardown; verify the workflow parses and the job is green on a pull request.
+- [x] 4.1 Replace the `core_integration` job with the `devcontainers/ci` action (pinned by commit SHA) running the CI configuration, `core.sh up` and `pytest -m core`, with failure logs and an always-run teardown; verify the workflow parses and the job is green on a pull request.
 - [x] 4.2 Update `docs/local-environment.md` and `AGENTS.md` (the Devcontainer section, the CI rule, the throwaway-stack section) for the workspace service, the bootstrap and the loopback default; verify each claim matches the committed files.
 
 ## 5. Integration checks
