@@ -141,7 +141,13 @@ case "${1:-}" in
     wait_for "${keycloak_url}/realms/upstream" "the upstream realm"
     echo "Core and Keycloak are healthy"
     seed_stack_env
-    PYTHONUTF8=1 python3 "$root/scripts/provision_keycloak.py"
+    # The dial provisioning reads its target from `.env`, which an operator may have pointed at
+    # another Keycloak; it runs here only when `.env` names this stack's own.
+    if [ "$(env_value KEYCLOAK_ADMIN_URL)" = "$keycloak_url" ]; then
+      PYTHONUTF8=1 python3 "$root/scripts/provision_keycloak.py"
+    else
+      echo "KEYCLOAK_ADMIN_URL in .env is not this stack's Keycloak (${keycloak_url}): skipping the dial realm provisioning" >&2
+    fi
     PYTHONUTF8=1 python3 "$root/scripts/provision_upstream_realm.py"
     echo
     echo "Put this line in .env to join the gateway's compose project to this stack:"

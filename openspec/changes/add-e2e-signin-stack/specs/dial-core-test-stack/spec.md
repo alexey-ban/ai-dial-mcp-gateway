@@ -87,8 +87,14 @@ public port. The gateway's own port MUST NOT be published to the host.
 write into the gitignored `.env` the values the stack determines where they are missing or
 placeholders (the identity-provider profile, the Keycloak administrator credential, a
 gateway client secret, signing key and custody key), run `scripts/provision_keycloak.py`
-and `scripts/provision_upstream_realm.py`, and be safe to repeat. It MUST NOT print a secret or overwrite a value the operator has set, and MUST NOT
+only when the `.env` Keycloak admin URL names this stack's Keycloak (otherwise skip it with
+a warning), run `scripts/provision_upstream_realm.py`, and be safe to repeat. It MUST NOT print a secret or overwrite a value the operator has set, and MUST NOT
 require a container engine.
+
+#### Scenario: Another Keycloak is never provisioned
+
+- **WHEN** `.env` holds a Keycloak admin URL that is not this stack's and `core.sh up` runs
+- **THEN** the `dial` realm provisioning is skipped with a warning naming the URL, no request reaches that Keycloak, and the exit status stays 0
 
 #### Scenario: Operator values survive
 

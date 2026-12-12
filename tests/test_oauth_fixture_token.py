@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 FIXTURE = Path(__file__).parent / "core" / "fixtures" / "oauth-mcp" / "jwt_verify.py"
 ISSUER = "http://keycloak:8900/realms/upstream"
 NOW = 1_000_000
-GOOD = {"iss": ISSUER, "exp": NOW + 60}
+GOOD = {"iss": ISSUER, "typ": "Bearer", "exp": NOW + 60}
 
 
 def _load() -> ModuleType:
@@ -100,7 +100,9 @@ def test_rejects_a_foreign_issuer(keys: Keys) -> None:
 
 @pytest.mark.parametrize("expiry", [NOW - 1, NOW, None, "soon", True])
 def test_rejects_an_expired_or_unusable_expiry(keys: Keys, expiry: Any) -> None:
-    claims = {"iss": ISSUER} if expiry is None else {**GOOD, "exp": expiry}
+    claims = (
+        {"iss": ISSUER, "typ": "Bearer"} if expiry is None else {**GOOD, "exp": expiry}
+    )
     # PyJWT refuses to sign a non-numeric `exp`, so the token is built by hand.
     head = _b64url(json.dumps({"alg": "RS256", "kid": "k1"}).encode())
     body = _b64url(json.dumps(claims).encode())
@@ -110,6 +112,17 @@ def test_rejects_an_expired_or_unusable_expiry(keys: Keys, expiry: Any) -> None:
     token = f"{head}.{body}.{_b64url(signed)}"
     with pytest.raises(verifier.VerifyError, match="expired"):
         verifier.verify_token(token, keys.jwks, ISSUER, NOW)
+
+
+@pytest.mark.parametrize("token_type", ["ID", "Refresh", "Offline", None])
+def test_rejects_a_token_that_is_not_an_access_token(
+    keys: Keys, token_type: str | None
+) -> None:
+    claims = {k: v for k, v in GOOD.items() if k != "typ"}
+    if token_type is not None:
+        claims["typ"] = token_type
+    with pytest.raises(verifier.VerifyError, match="wrong token type"):
+        verifier.verify_token(keys.sign(claims), keys.jwks, ISSUER, NOW)
 
 
 def test_rejects_alg_none(keys: Keys) -> None:

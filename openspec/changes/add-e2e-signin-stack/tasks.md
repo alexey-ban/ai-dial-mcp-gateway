@@ -23,6 +23,7 @@
 - [x] 3.2 Add the idempotent toolset-registration fixture and the headless-login helper (reused for both realms); verify the helper against a mocked login page in a unit test that runs without the stack (`make test`).
 - [x] 3.3 Make the gateway session fixture start the gateway from the working tree, wait for it through the router and stop it at session end; verify the fixture's startup-failure message with the stack down.
 - [x] 3.4 Add the gateway-trust, discovery and dynamic-registration, and full sign-in tests; verify they pass under `CORE_URL=http://core:8080 pytest -m core` in the devcontainer.
+- [ ] 3.5 Apply the security review's low findings: make `core.sh up` provision the `dial` realm only when `.env` names this stack's Keycloak, make the fixture accept only an access token (`typ` `Bearer`) with unit tests for ID, refresh, offline and missing types, and state in `docs/local-environment.md` that any host user can administer the running stack's Keycloak; verify lint, mypy and the verifier tests, a `core.sh up` run that does not skip, and, after the fixture container restarts, `pytest -m core` still passing (by the user for the restart).
 
 ## 4. CI and documentation
 

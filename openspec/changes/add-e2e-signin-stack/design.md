@@ -115,6 +115,14 @@ directory; the workspace mounts the volume read-only. The devcontainer's mount r
 that one named volume. Alternatives: a socket mount (forbidden), a sidecar that tails the
 engine's log (needs the socket).
 
+**The fixture accepts access tokens only, and `up` never provisions a foreign Keycloak.** A
+review of this change found two low risks. The OAuth fixture checked signature, issuer and
+expiry, so an ID token from the same realm would have passed; it now also requires the access
+token type (`typ` `Bearer`). The dial provisioning script takes its target from `.env`, and
+`up` now runs on every container start, so `up` provisions only when `.env` names this
+stack's Keycloak and skips with a warning otherwise. The fixed administrator password and its
+published port stay, as a documented tradeoff of a throwaway stack.
+
 **Tests own their resources and the gateway process.** A session fixture starts the gateway
 from the working tree and waits on it through the router; the toolset is registered by an
 idempotent fixture. Both logins are driven with `httpx` over HTTP, so no browser is needed.

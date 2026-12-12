@@ -372,8 +372,11 @@ repeat. The devcontainer runs it each time it starts.
   loopback (`CORE_BIND`, default `127.0.0.1`), for browsing; the tests and the gateway use
   service names and need no published port. The stack is a throwaway: the Keycloak
   administrator password is a fixed test value in the compose file, and the test user has a
-  dummy password, so set `CORE_BIND` to a wider address only on a network you trust, and
-  `down` the stack when you are done.
+  dummy password. While the stack runs, any user or process on the host can reach Keycloak's
+  administration at the published port with that password, change either realm and mint
+  tokens the stack's Core treats as admin; nothing outside the stack is reachable that way.
+  Set `CORE_BIND` to a wider address only on a network you trust, and `down` the stack when
+  you are done.
 - **Core version.** `CORE_VERSION`, default `0.51.2`.
 - **Issuer.** `http://keycloak:8900/realms/dial`, the same string inside the stack. The
   gateway profile sets `IDP_ISSUER` to that and `IDP_BACKCHANNEL_BASE_URL` to the same

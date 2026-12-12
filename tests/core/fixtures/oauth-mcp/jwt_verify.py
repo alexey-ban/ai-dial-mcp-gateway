@@ -1,7 +1,8 @@
 """Bearer-token verification for the OAuth-protected MCP fixture.
 
 Standard library only: the fixture runs on a stock Python image with no install step. An
-RS256 token is accepted only if its signature, issuer and expiry all hold.
+RS256 token is accepted only if its signature, issuer, type (an access token) and
+expiry all hold.
 
 The signature check is RSASSA-PKCS1-v1_5 verification done by re-encoding: the signature
 is raised to the public exponent, and the result must equal, byte for byte, the block the
@@ -28,6 +29,7 @@ UNKNOWN_KEY = "unknown key"
 BAD_SIGNATURE = "bad signature"
 UNSUPPORTED_ALGORITHM = "unsupported algorithm"
 WRONG_ISSUER = "wrong issuer"
+WRONG_TYPE = "wrong token type"
 EXPIRED = "expired"
 
 _JWT_PARTS = 3
@@ -113,6 +115,10 @@ def verify_token(
     _verify_rs256(f"{parts[0]}.{parts[1]}".encode("ascii"), signature, jwk)
     if claims.get("iss") != issuer:
         raise VerifyError(WRONG_ISSUER)
+    # Keycloak marks an access token `Bearer`; its ID and refresh tokens carry another
+    # type and share the issuer and keys, so the type is what tells them apart.
+    if claims.get("typ") != "Bearer":
+        raise VerifyError(WRONG_TYPE)
     expiry = claims.get("exp")
     if isinstance(expiry, bool) or not isinstance(expiry, int | float) or expiry <= now:
         raise VerifyError(EXPIRED)
