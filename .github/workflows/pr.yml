@@ -14,7 +14,10 @@ permissions:
 
 jobs:
   run_tests:
-    uses: epam/ai-dial-ci/.github/workflows/python_docker_pr.yml@6.0.1
+    # FORK ONLY: the shared workflows come from a fork under the same account, because
+    # `secrets: inherit` does not cross owners. Point `uses:` back at `epam/ai-dial-ci`
+    # before merging into the upstream repository.
+    uses: alexey-ban/ai-dial-ci/.github/workflows/python_docker_pr.yml@6.0.1
     with:
       trivy-severity: "CRITICAL,HIGH,MEDIUM,LOW"
       trivy-severity-for-sarif: "CRITICAL,HIGH,MEDIUM,LOW"

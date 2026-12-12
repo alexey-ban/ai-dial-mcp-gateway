@@ -27,7 +27,10 @@ permissions:
 
 jobs:
   sca:
-    uses: epam/ai-dial-ci/.github/workflows/sca_scheduled.yml@6.0.1
+    # FORK ONLY: the shared workflows come from a fork under the same account, because
+    # `secrets: inherit` does not cross owners. Point `uses:` back at `epam/ai-dial-ci`
+    # before merging into the upstream repository.
+    uses: alexey-ban/ai-dial-ci/.github/workflows/sca_scheduled.yml@6.0.1
     with:
       images: |
         ${{ github.repository }}
