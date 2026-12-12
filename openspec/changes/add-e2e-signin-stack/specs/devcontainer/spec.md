@@ -111,6 +111,25 @@ configuration at all, global or local, and no identity or credential helper.
 - **WHEN** the setup runs with `CI` set and the global git configuration is compared before and after it
 - **THEN** the global git configuration is unchanged, and `.git/config` is byte-identical
 
+### Requirement: The container mounts only the workspace and the Claude Code state paths
+
+The only host paths the container mounts MUST be the workspace and the developer's
+`~/.claude` directory, `~/.claude.json` file, and `~/.agents` directory. Each Claude Code
+path lands at the same name under the container user's home. The rest of that home MUST
+be a named container volume. The only other mount MAY be a named volume holding Core's log
+file, mounted read-only, so the log can be read without a container engine. It MUST NOT
+forward the host's SSH agent.
+
+#### Scenario: The mount list is exactly the allowed set
+
+- **WHEN** the mounts the committed definition declares are listed together with the workspace mount
+- **THEN** the host bind sources are exactly the workspace, `~/.claude`, `~/.claude.json`, and `~/.agents`, and the only other mounts are the named home volume and the read-only named volume holding Core's log
+
+#### Scenario: No SSH agent reaches the container
+
+- **WHEN** a shell in the running container reads `SSH_AUTH_SOCK`
+- **THEN** the variable is unset
+
 ### Requirement: The only host env-file is the developer's own, outside the workspace
 
 The container MAY read exactly one host env-file, the developer's `~/devcontainer.env`,

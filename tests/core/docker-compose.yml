@@ -109,7 +109,12 @@ services:
       - "${CORE_BIND:-127.0.0.1}:${CORE_PORT:-8181}:8080"
     volumes:
       - ./core/aidial.config.json:/opt/config/aidial.config.json:ro
+      # Core's log, also written to a file: the image's entrypoint hands `/app/log` to Core's
+      # user, and the workspace mounts the same volume read-only to read it.
+      - ./core/logback.xml:/opt/config/logback.xml:ro
+      - core-logs:/app/log
     environment:
+      JAVA_OPTS: -Dlogback.configurationFile=/opt/config/logback.xml
       aidial.config.files: '["/opt/config/aidial.config.json"]'
       # Core encrypts the credentials it stores for toolsets with a secret and a salt and
       # refuses to start without them. Throwaway values for this test stack only.
@@ -156,6 +161,8 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: *keycloak_admin_password
     volumes:
       - ../..:/workspaces/ai-dial-mcp-gateway
+      # Core's log file, to read from here without a container engine.
+      - core-logs:/var/log/core:ro
     ports:
       - "${CORE_BIND:-127.0.0.1}:8090:8090"
     depends_on:
@@ -176,3 +183,6 @@ services:
       core: {condition: service_started}
     volumes:
       - ../../router/nginx.conf:/etc/nginx/nginx.conf:ro
+
+volumes:
+  core-logs:

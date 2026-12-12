@@ -104,6 +104,16 @@ no client, `service_account` and `kc-admin-api`, as default-optional scopes). Th
 authorization request includes `offline_access`, so the seeded user holds that realm role.
 All three are declared in the committed realm export or the test; none is a manual step.
 
+**Core's log reaches the workspace through a volume, not an engine.** The development
+container has no container-engine socket, so the engine's log reader is unavailable to it, and
+the failures the sign-in test meets (a 403 on a deployment read, a 400 on the credential call)
+show only in Core's log. Core's image accepts JVM options through `JAVA_OPTS` and its
+entrypoint hands the log directory to its user, so a logback configuration mounted into Core
+adds a file appender, in the image's own JSON layout, writing to a named volume at that
+directory; the workspace mounts the volume read-only. The devcontainer's mount rule gains
+that one named volume. Alternatives: a socket mount (forbidden), a sidecar that tails the
+engine's log (needs the socket).
+
 **Tests own their resources and the gateway process.** A session fixture starts the gateway
 from the working tree and waits on it through the router; the toolset is registered by an
 idempotent fixture. Both logins are driven with `httpx` over HTTP, so no browser is needed.
@@ -119,6 +129,7 @@ idempotent fixture. Both logins are driven with `httpx` over HTTP, so no browser
 - [The Podman router name is derived, so renaming the project or the service breaks the rebuild silently] → the spec ties the command to the fixed project name; verify the name when either changes.
 - [The compose default and the Dockerfile's Python release can drift apart] → both are named in one task's check; a bump touches both.
 - [A hand-written RSA verification could accept a token it should refuse] → the fixture is test-only, compares the whole expected encoding, and its unit test cross-checks it against PyJWT on valid and invalid tokens.
+- [The mounted logback configuration drifts from the image's default across Core versions] → it is a copy beside the pinned Core version, so a Core version bump re-reads the image's own file.
 - [Login page markup changes break the scraper] → the helper fails naming the page's path.
 - [The action's pin goes stale] → bumped as any pinned action is.
 

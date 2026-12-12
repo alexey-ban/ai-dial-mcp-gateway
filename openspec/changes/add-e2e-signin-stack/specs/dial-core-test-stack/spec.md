@@ -105,6 +105,23 @@ require a container engine.
 - **WHEN** `core.sh up` completes
 - **THEN** the secret of the realm's `dial-mcp-proxy` client equals the `IDP_CLIENT_SECRET` in `.env`
 
+### Requirement: Core's log is readable from the workspace
+
+Core MUST also write its log to a file on a named volume, in the same JSON layout as its
+console log, and the `workspace` service MUST mount that volume read-only. The file MUST be
+recreated when Core starts and the volume MUST be removed with the rest of the stack. The
+stack MUST NOT mount a container-engine socket for this purpose.
+
+#### Scenario: A request Core answered appears in the file
+
+- **WHEN** a request is made to Core and the workspace reads the log file
+- **THEN** the file holds Core's JSON log line for that request, including its method, URI and status
+
+#### Scenario: The workspace cannot change the log
+
+- **WHEN** a process in the workspace tries to write to the mounted log directory
+- **THEN** the write fails because the mount is read-only
+
 ### Requirement: The core tests start the gateway themselves
 
 The `core` tests MUST start the gateway as a subprocess from the working tree for the test

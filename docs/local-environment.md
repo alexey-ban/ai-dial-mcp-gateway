@@ -350,6 +350,10 @@ repeat. The devcontainer runs it each time it starts.
     the `upstream` realm and serves `tools/list` only to a bearer token whose signature,
     issuer and expiry it verified;
   - `mcp-fixture`, the keyless application upstream;
+  - Core's log, also written to a file on the `core-logs` volume, which the workspace mounts
+    read-only at `/var/log/core/core.log`: the development container has no container engine,
+    so read it there (`tail -n 50 /var/log/core/core.log`), not with `scripts/core.sh logs`.
+    The file is recreated when Core starts;
   - `workspace`, the development container: it mounts the working tree, runs the gateway
     from source on port 8091 (the tests start it) and runs the tests; Core fetches the
     gateway's keys from it at `http://workspace:8091/dial/jwks.json`; and
