@@ -7,7 +7,7 @@ JWKS, code exchange, refresh and id-token verification all read that single conf
 `Settings` validates one issuer, one secret and one PKCE toggle. The flow record
 (`gateway/state.py`), the gateway code (`gateway/codes.py`) and the refresh custody
 (`gateway/custody.py`) carry the verified subject but no provider identity. The approved-client
-registry is keyed by (subject, client id). Core keys per-user state (stored toolset
+registry is keyed by (minted subject, client id). Core keys per-user state (stored toolset
 credentials, authorization, roles) by the bare `sub` of whichever token it validates, and the
 gateway copies the user's real `sub` so the gateway path and the Chat path see one user.
 See proposal.md for motivation.
@@ -60,9 +60,9 @@ See proposal.md for motivation.
    provider. Nothing from the original query is reflected. Headers: `frame-ancestors 'none'`,
    `default-src 'none'` and a style hash. The choice binds the flow once; a second choice
    lands on the expired-flow page.
-4b. **Subject.** `sub` is copied bare. An optional `sub_prefix` per provider is applied at
+6. **Subject.** `sub` is copied bare. An optional `sub_prefix` per provider is applied at
    mint time and at refresh, and is part of the custody binding so it cannot drift.
-5b. **Specs.** The new `idp-federation` capability states the per-provider scoping rule once,
+7. **Specs.** The new `idp-federation` capability states the per-provider scoping rule once,
    instead of editing every long `mcp-signin` requirement; the existing requirements stay
    valid because a single-provider deployment is the degenerate case.
 
@@ -74,6 +74,10 @@ See proposal.md for motivation.
   against the bound provider's issuer only.
 - [Chooser abuse (framing, reflection, open redirect)] → fixed headers, no reflected input,
   choices are opaque ids resolved server-side.
+- [The callback does not check the RFC 9207 `iss` response parameter, so a mix-up is stopped
+  by the flow's bound provider and the identity token's issuer pin rather than by a
+  parameter check] -> accepted residual, recorded in the threat model; revisit with the next
+  authorization-server hardening change.
 - [Larger blast radius from a misconfigured provider entry] → startup validation: unique ids
   and issuers, secret file readable, issuer rules as today.
 
@@ -94,4 +98,4 @@ a `sub` shared by two providers would share a credential.
 
 ## Open Questions
 
-- Whether the audit trail records the provider id as a field (expected: yes, non-credential).
+None.

@@ -12,7 +12,7 @@ pinned issuer and its keys.
 
 - A provider registry: several OIDC identity providers configured side by side, each with its
   own id, issuer, client, secret reference, scopes, PKCE toggle, roles claim path and display
-  name. Providers come from a JSON file (`IDP_PROVIDERS_FILE`) or from environment variables
+  name. Providers come from a JSON file (`IDP_PROVIDERS_FILE`, entries as a list or keyed by id) or from environment variables
   (`IDP_PROVIDERS_<ID>_<FIELD>`, or one inline `IDP_PROVIDERS` JSON object). The existing `IDP_*`
   environment variables remain and define one implicit provider with id `default`; setting
   both spellings is a startup error, as are duplicate provider ids and duplicate issuers.
@@ -56,13 +56,15 @@ deployment is unchanged.
 
 ## Impact
 
-- Code: `gateway/settings.py` (provider registry and validation), `gateway/idp.py`
-  (one client instance per provider), `gateway/authorize.py`,
-  `gateway/flow.py`, `gateway/state.py`, `gateway/codes.py`, `gateway/token.py`,
-  `gateway/custody.py`, `gateway/federation.py`, `gateway/pages.py` (chooser), `gateway/audit.py`.
+- Code: new `gateway/providers.py` (registry, validation); `gateway/settings.py` (the env-entry
+  source), `gateway/idp.py` (one client instance per provider), `gateway/authorize.py`,
+  `gateway/flow.py`, `gateway/state.py`, `gateway/codes.py`, `gateway/tokens.py`,
+  `gateway/token.py`, `gateway/federation.py` (chooser route), `gateway/runtime.py`,
+  `gateway/audit.py`.
 - No new dependency.
 - Tests: mocked tests for binding, mix-up rejection, `sub` namespacing and configuration
   validation; `tests/core/` gains a second throwaway Keycloak realm as a second provider.
 - Docs: `docs/threat-model.md`, `docs/gateway-configuration.md`, `docs/production-roadmap.md`.
-- No Dial Core configuration change is assumed; the design verifies how Core keys user data
-  by `sub`; the design records that it keys per-user state by the bare `sub`. **Not breaking** for a single-provider deployment.
+- No Dial Core configuration change is needed. Core keys per-user state by the bare `sub`
+  (verified against a real Core; see the design), which is why `sub` is copied bare by
+  default. **Not breaking** for a single-provider deployment.

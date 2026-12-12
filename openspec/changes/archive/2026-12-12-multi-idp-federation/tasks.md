@@ -47,3 +47,10 @@
 - [x] 7.4 Document in `docs/gateway-configuration.md` and `.env.example`
 - [x] 7.5 Single-underscore spelling `IDP_PROVIDERS_<ID>_<FIELD>` (field matched against the known names) replaces the doubled one; the providers file also accepts `providers` as an object keyed by id
 
+## 8. Review hardening
+
+- [x] 8.1 Key approved-client records by the minted subject, and read roles at each provider's `roles_source_path`
+- [x] 8.2 Enforce `sub_prefix` rules (alphabet, distinct, none starts another, disabled providers included) and refuse a bare provider's prefixed `sub` at sign-in, issuance and refresh
+- [x] 8.3 Compare issuers after normalising spelling; refuse a bad issuer port naming the provider
+- [x] 8.4 Environment over env file member by member; refuse case-colliding inline ids; the entry key is the id; the entries field's alias cannot be set by accident
+- [x] 8.5 Audit chooser choices (`idp_chosen`, `idp_choice_refused`) and record the RFC 9207 `iss` check as an accepted residual
