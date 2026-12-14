@@ -15,8 +15,8 @@ from gateway.audit import AuditTrail
 from gateway.cimd import ClientMetadataCache
 from gateway.core import CoreClient
 from gateway.custody import CustodyKey, CustodyKeyset
-from gateway.idp import IdentityProviderClient
 from gateway.keys import SigningKey, SigningKeyset, load_signing_keyset
+from gateway.providers import ProviderRegistry
 from gateway.settings import Settings
 from gateway.state import (
     ApprovedClientRegistry,
@@ -50,7 +50,7 @@ class Runtime:
     approved_clients: ApprovedClientRegistry
     client_cache: ClientMetadataCache
     audit: AuditTrail
-    idp: IdentityProviderClient
+    providers: ProviderRegistry
     core: CoreClient
 
     @property
@@ -106,6 +106,6 @@ class Runtime:
             ),
             client_cache=ClientMetadataCache(settings),
             audit=AuditTrail(settings.audit_fact_max_length),
-            idp=IdentityProviderClient(settings),
+            providers=ProviderRegistry.from_settings(settings),
             core=CoreClient(settings),
         )

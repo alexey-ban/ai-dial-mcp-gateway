@@ -37,10 +37,12 @@ from gateway.core import (
     TrustFaultError,
 )
 from gateway.flow import (
+    IDP_CHOOSE_ROUTE,
     AppLegResult,
     FlowError,
     ToolsetLegResult,
     UpstreamAuthorization,
+    begin_identity_leg,
     complete_identity_leg,
     complete_upstream_leg,
     core_error_response,
@@ -54,6 +56,7 @@ from gateway.flow import (
 )
 from gateway.idp import IdentityProviderError
 from gateway.pages import html_page
+from gateway.providers import SubjectCollisionError
 from gateway.requests import capped_body
 from gateway.runtime import Runtime
 from gateway.state import FlowRecord
@@ -76,6 +79,11 @@ _DENY = "deny"
 
 # The reason the consent route gives when it is handed a body it cannot read as one
 # decision. Fixed text, so nothing a request carried can reach the page.
+_BAD_CHOICE = (
+    "that sign-in option is not available; choose one of the options on the sign-in "
+    "page, or start the sign-in again from your tool"
+)
+
 _BAD_CONSENT_REQUEST = (
     "this approval request was malformed; start the sign-in again from your tool"
 )
@@ -140,6 +148,48 @@ async def idp_callback(request: Request) -> Response:
         return errors.gateway_error_page(400, _LEG_REFUSED)
 
     return await _run_identity_leg(runtime, record, code=code)
+
+
+@router.get(IDP_CHOOSE_ROUTE, response_model=None)
+async def choose_idp(request: Request) -> Response:
+    """The chooser page's action: bind the flow to the chosen provider and continue.
+
+    The route reads two facts, the flow id and the provider id, and derives everything else
+    from the record. The flow must be live and still unbound, which makes the choice
+    single-use: a second choice against the same flow finds it bound and lands on the
+    expired-flow page. A provider id the registry does not serve is refused with a page and
+    no redirect, and the destination is built from the chosen provider's own configuration.
+    """
+    runtime: Runtime = request.app.state.runtime
+    if not runtime.limiter.allow(errors.client_source(request)):
+        return errors.gateway_error_page(429, _TOO_MANY_CALLBACKS)
+
+    flow_id = request.query_params.get("flow_id")
+    record = runtime.flows.get(flow_id) if flow_id else None
+    if record is None or record.provider_id is not None:
+        runtime.audit.idp_choice_refused("no_open_flow")
+        return errors.flow_expired_page(_EXPIRED_FLOW_REASON)
+
+    provider_id = request.query_params.get("idp") or ""
+    client = runtime.providers.client(provider_id)
+    if client is None:
+        runtime.audit.idp_choice_refused("unknown_idp", flow_id=record.flow_id)
+        return errors.gateway_error_page(400, _BAD_CHOICE)
+
+    record.provider_id = provider_id
+    runtime.audit.idp_chosen(record)
+    try:
+        destination = await begin_identity_leg(record, runtime.settings, client)
+    except IdentityProviderError as exc:
+        # The leg could not start (an unreachable discovery document): leave the flow
+        # unbound so the user can choose again rather than stranding it until its TTL.
+        record.provider_id = None
+        return identity_error_response(exc)
+    return RedirectResponse(
+        destination,
+        status_code=302,
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
 
 
 async def _run_identity_leg(
@@ -303,7 +353,7 @@ def _attribution_gate(
     such a flow falls to the decision page — the fail-safe direction, since each such flow
     is a first attribution by construction.
     """
-    subject = _subject_of(record)
+    subject = _minted_subject(runtime, record)
     if runtime.approved_clients.is_approved(subject, record.client_id):
         return None
 
@@ -318,16 +368,25 @@ def _attribution_gate(
     return html_page(decision_page(record))
 
 
-def _subject_of(record: FlowRecord) -> str:
-    """The flow's provider-verified subject, or an empty string when the leg asserted none.
+def _minted_subject(runtime: Runtime, record: FlowRecord) -> str:
+    """The subject the flow's tokens will carry, or an empty string when the leg asserted none.
 
-    The registry's key is `(subject, client_id)`; a flow whose claim snapshot carries no
-    `sub` is one the identity leg did not complete as a user, and an empty subject can never
-    match an approved pair — so it re-prompts rather than skipping, the fail-safe direction.
+    The registry's key is `(subject, client_id)`, and the subject is the one the gateway mints
+    (the provider's `sub`, prefixed where its provider opts in), because that is the user Core
+    sees: keying on the provider's raw `sub` would let an approval given as one provider's
+    user pass the checkpoint for another provider's user who happens to share it. A flow
+    whose claim snapshot carries no `sub` is one the identity leg did not complete as a user,
+    and an empty subject can never match an approved pair, so it re-prompts rather than
+    skipping, the fail-safe direction.
     """
-    claims = record.identity_claims or {}
-    subject = claims.get("sub")
-    return subject if isinstance(subject, str) else ""
+    subject = (record.identity_claims or {}).get("sub")
+    if not isinstance(subject, str) or not subject:
+        return ""
+    try:
+        return runtime.providers.subject_for(record.provider_id or "", subject)
+    except SubjectCollisionError:
+        # No token will be minted for it (issuance refuses), so no approval can match.
+        return ""
 
 
 def _core_read_refusal(
@@ -493,7 +552,7 @@ def _approve(runtime: Runtime, record: FlowRecord) -> Response:
     """
     # Approve: record the attribution keyed to the flow's own verified subject, then
     # continue to the stage the decision point deferred.
-    runtime.approved_clients.approve(_subject_of(record), record.client_id)
+    runtime.approved_clients.approve(_minted_subject(runtime, record), record.client_id)
     runtime.audit.attribution_approved(record)
 
     continuation = record.upstream_authorization_url

@@ -44,6 +44,8 @@ services:
     volumes:
       - ./realm-dial.json:/opt/keycloak/data/import/realm-dial.json:ro
       - ./realm-upstream.json:/opt/keycloak/data/import/realm-upstream.json:ro
+      # A second identity-provider realm, for the multi-provider tests.
+      - ./realm-dial2.json:/opt/keycloak/data/import/realm-dial2.json:ro
     networks:
       default:
         aliases: [keycloak]
@@ -129,6 +131,13 @@ services:
       aidial.identityProviders.keycloak.issuerPattern: '^http://keycloak:8900/realms/dial$$'
       aidial.identityProviders.keycloak.rolePath: roles
       aidial.identityProviders.keycloak.costObjectPath: project
+      # A second Keycloak realm as a second identity provider, so the gateway's
+      # multi-provider sign-in can be tested end to end: Core validates the identity token
+      # of a user who signed in through it, as it does for the first.
+      aidial.identityProviders.keycloak2.jwksUrl: http://keycloak:8900/realms/dial2/protocol/openid-connect/certs
+      aidial.identityProviders.keycloak2.issuerPattern: '^http://keycloak:8900/realms/dial2$$'
+      aidial.identityProviders.keycloak2.rolePath: roles
+      aidial.identityProviders.keycloak2.costObjectPath: project
       # The gateway: Core fetches its JWKS, by service name on this network, to validate
       # the tokens it mints.
       aidial.identityProviders.dial-mcp-proxy.jwksUrl: http://workspace:8091/dial/jwks.json

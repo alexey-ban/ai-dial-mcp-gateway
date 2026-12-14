@@ -20,18 +20,25 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 from urllib.parse import quote, unquote, urlsplit
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
     SecretStr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    NoDecode,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from gateway.custody import (
     KEY_ID_MAX_BYTES,
@@ -95,6 +102,22 @@ _DIRECT_ENDPOINT_SETTINGS = (
     "idp_authorization_endpoint",
     "idp_token_endpoint",
     "idp_jwks_uri",
+)
+
+# The single-provider settings the providers file replaces whole. Naming them lets the
+# both-spellings refusal say which values are in the way.
+_LEGACY_PROVIDER_SETTINGS = (
+    "idp_issuer",
+    "idp_client_id",
+    "idp_client_secret",
+    "idp_client_secret_file",
+    "idp_client_scopes",
+    "idp_backchannel_base_url",
+    "idp_authorization_endpoint",
+    "idp_token_endpoint",
+    "idp_jwks_uri",
+    "idp_pkce_enabled",
+    "idp_sso_session_max_seconds",
 )
 
 # The bytes a refresh request spends on everything that is not the custody envelope: the
@@ -329,6 +352,98 @@ class KeysetEntryModel(BaseModel):
     role: str
 
 
+class _ProviderEntriesSource(PydanticBaseSettingsSource):
+    """Reads the identity-provider entries given as environment variables.
+
+    Two spellings, both optional and mergeable per id: `IDP_PROVIDERS_<ID>_<FIELD>`
+    (one variable per member) and one `IDP_PROVIDERS` variable holding a JSON object keyed by
+    provider id. The process environment wins over the env file, as it does for every other
+    setting. This is its own source rather than the library's nested-delimiter parsing
+    because that parsing fails on the blank value compose passes for an unset variable, and
+    drops the nested keys of an env file once the field is marked not to decode. A malformed
+    name or document is refused naming the variable, never a value.
+    """
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        env_source: Any,
+        dotenv_source: Any,
+    ) -> None:
+        super().__init__(settings_cls)
+        self._env_source = env_source
+        self._dotenv_source = dotenv_source
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    @staticmethod
+    def _apply(
+        entries: dict[str, dict[str, Any]], variables: dict[str, str | None]
+    ) -> None:
+        """Merge one source's inline JSON and nested variables into `entries`."""
+        inline = variables.get("idp_providers")
+        if inline and inline.strip():
+            try:
+                document = json.loads(inline)
+            except ValueError as exc:
+                message = "IDP_PROVIDERS is not valid JSON"
+                raise ValueError(message) from exc
+            if not isinstance(document, dict) or not all(
+                isinstance(item, dict) for item in document.values()
+            ):
+                message = "IDP_PROVIDERS must be a JSON object of provider objects keyed by id"
+                raise ValueError(message)
+            seen: set[str] = set()
+            for provider_id, members in document.items():
+                key = str(provider_id).lower()
+                if key in seen:
+                    message = "IDP_PROVIDERS holds two ids that differ only in case"
+                    raise ValueError(message)
+                seen.add(key)
+                entries.setdefault(key, {}).update(members)
+        # Imported here: `gateway.providers` imports this module.
+        from gateway.providers import ProviderConfig  # noqa: PLC0415
+
+        fields = sorted(
+            (name for name in ProviderConfig.model_fields if name != "id"),
+            key=len,
+            reverse=True,
+        )
+        for name, value in variables.items():
+            if not name.startswith("idp_providers_") or name == "idp_providers_file":
+                continue
+            rest = name[len("idp_providers_") :]
+            # The member is the longest known field name at the end, so an id may hold
+            # underscores and the field name needs no doubled separator.
+            member = next(
+                (
+                    f
+                    for f in fields
+                    if rest.endswith(f"_{f}") and len(rest) > len(f) + 1
+                ),
+                None,
+            )
+            if member is None:
+                message = (
+                    f"{name.upper()} is not of the form IDP_PROVIDERS_<ID>_<FIELD> "
+                    f"with a known field name"
+                )
+                raise ValueError(message)
+            entries.setdefault(rest[: -len(member) - 1], {})[member] = value
+
+    def __call__(self) -> dict[str, Any]:
+        entries: dict[str, dict[str, Any]] = {}
+        # The env file is applied first and the process environment over it, member by
+        # member, so a stale file value never beats the process environment.
+        for variables in (
+            getattr(self._dotenv_source, "env_vars", {}),
+            getattr(self._env_source, "env_vars", {}),
+        ):
+            self._apply(entries, variables)
+        return {"idp_providers": entries} if entries else {}
+
+
 class Settings(BaseSettings):
     """Resolved gateway configuration.
 
@@ -351,7 +466,29 @@ class Settings(BaseSettings):
         # every deployment value. Refusals below name the setting they refused, so the
         # input repr adds nothing an operator needs.
         hide_input_in_errors=True,
+        # `idp_providers` carries an alias so the library's own environment source reads a
+        # different variable name than `IDP_PROVIDERS` (`_ProviderEntriesSource` reads that
+        # one); the field name still works as a constructor keyword.
+        populate_by_name=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """The usual sources, plus the identity-provider entries between init and the env."""
+        return (
+            init_settings,
+            _ProviderEntriesSource(settings_cls, env_settings, dotenv_settings),
+            env_settings,
+            dotenv_settings,
+            file_secret_settings,
+        )
 
     # -- Topology -------------------------------------------------------------
 
@@ -480,7 +617,24 @@ class Settings(BaseSettings):
     # surfaces at runtime as the `idp_session_ended` refusal burst. Where the provider's
     # policy is short, the short refresh window is the correct configuration, not a degraded
     # one.
-    idp_sso_session_max_seconds: int = Field(gt=0)
+    # The optional providers file: a JSON document listing several identity providers side
+    # by side, each carrying its own issuer, client, secret file reference, scopes, PKCE
+    # toggle, roles claim path, display name, and session bound (see `gateway.providers`).
+    # It replaces the single-provider `idp_*` settings above whole: configuring both
+    # spellings is refused at startup, because a deployment with two sources for its
+    # providers has two answers to "who may sign in".
+    idp_providers_file: str | None = None
+
+    # The same entries given as environment variables (see `_ProviderEntriesSource`): one
+    # object per provider id, validated by `gateway.providers` when the registry is built.
+    idp_providers: Annotated[dict[str, dict[str, Any]], NoDecode] = Field(
+        default_factory=dict,
+        validation_alias=AliasChoices("idp_providers_from_source_only"),
+    )
+
+    idp_sso_session_max_seconds: int | None = Field(
+        default=None, gt=0, validate_default=True
+    )
 
     # Rotation is on by default. The replacement refresh token keeps the original
     # absolute expiry (non-sliding), so rotation cannot extend the window; the grace
@@ -1348,6 +1502,10 @@ class Settings(BaseSettings):
         lives in the same `idp_client_secret` field afterwards, so every consumer reads one
         value and the delivery choice never reaches them.
         """
+        if self.idp_providers_file or self.idp_providers:
+            # The providers file carries each provider's secret reference; the legacy
+            # spelling is refused by `_providers_file_excludes_legacy_spelling`.
+            return self
         environment_spelling = bool(self.idp_client_secret.get_secret_value().strip())
         file_spelling = bool(self.idp_client_secret_file)
         if environment_spelling and file_spelling:
@@ -1400,6 +1558,44 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _providers_file_excludes_legacy_spelling(self) -> Settings:
+        """Refuse the providers file together with the single-provider settings, or neither.
+
+        The two spellings are two sources for the same fact, so setting both is a
+        configuration error naming the legacy settings that are present. With neither, the
+        deployment has no provider at all, and the legacy settings' own refusals (a missing
+        secret, a missing session bound) name what to configure.
+        """
+        if self.idp_providers_file and self.idp_providers:
+            message = (
+                "idp_providers_file and the IDP_PROVIDERS environment entries are both "
+                "configured: the providers come from exactly one source. Use the file, or "
+                "the environment entries, not both"
+            )
+            raise ValueError(message)
+        if not (self.idp_providers_file or self.idp_providers):
+            return self
+        present = [
+            name
+            for name in _LEGACY_PROVIDER_SETTINGS
+            if name in self.model_fields_set
+            and str(
+                getattr(self, name).get_secret_value()
+                if isinstance(getattr(self, name), SecretStr)
+                else getattr(self, name)
+            ).strip()
+        ]
+        if present:
+            message = (
+                f"the providers file or environment entries are configured together with the single-provider "
+                f"settings {', '.join(sorted(present))}: the providers come from exactly "
+                f"one spelling. Move those values into the providers file, or unset "
+                f"idp_providers_file"
+            )
+            raise ValueError(message)
+        return self
+
+    @model_validator(mode="after")
     def _require_refresh_window_within_provider_session_bound(self) -> Settings:
         """Refuse a refresh window longer than the declared identity-provider session bound.
 
@@ -1414,6 +1610,10 @@ class Settings(BaseSettings):
         named in the refusal, because the remedy is one of the two rather than anything the
         gateway could do.
         """
+        if self.idp_sso_session_max_seconds is None:
+            # Absent only in providers-file mode, where each provider declares its own
+            # bound and the registry checks every one against the refresh window.
+            return self
         if self.gateway_refresh_ttl_seconds > self.idp_sso_session_max_seconds:
             message = (
                 f"gateway_refresh_ttl_seconds ({self.gateway_refresh_ttl_seconds}) "
@@ -1695,7 +1895,40 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("idp_client_secret_file", mode="before")
+    @field_validator("idp_providers", mode="before")
+    @classmethod
+    def _entries_come_from_the_entries_source(cls, value: object) -> object:
+        """Ignore the library's own reading of `IDP_PROVIDERS`: a bare string, blank or JSON.
+
+        `_ProviderEntriesSource` parses that variable (and the nested ones) itself, so a
+        string reaching here is the library's undecoded copy of it and carries nothing the
+        source has not already delivered.
+        """
+        return {} if isinstance(value, str) else value
+
+    @field_validator("idp_sso_session_max_seconds")
+    @classmethod
+    def _sso_bound_is_required_without_a_providers_file(
+        cls, value: int | None, info: ValidationInfo
+    ) -> int | None:
+        """Require the session bound unless each provider declares its own.
+
+        With no default the gateway cannot start on a guessed bound; in providers-file
+        mode the bound lives in each provider's entry instead.
+        """
+        if value is None and not (
+            info.data.get("idp_providers_file") or info.data.get("idp_providers")
+        ):
+            message = (
+                "idp_sso_session_max_seconds is required: the gateway cannot learn how "
+                "long the identity provider keeps its session refresh token usable, so "
+                "the operator declares it (or configures idp_providers_file, where each "
+                "provider declares its own)"
+            )
+            raise ValueError(message)
+        return value
+
+    @field_validator("idp_client_secret_file", "idp_providers_file", mode="before")
     @classmethod
     def _blank_secret_file_path_is_unset(cls, value: object) -> object:
         """Read a blank secret-file path as unset.

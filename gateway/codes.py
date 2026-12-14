@@ -23,6 +23,7 @@ import jwt
 from jwt import exceptions as jwt_exceptions
 
 from gateway.keys import SigningKey, SigningKeyset
+from gateway.providers import DEFAULT_PROVIDER_ID
 from gateway.state import new_token_id
 
 # The claim that marks this token as an authorization code rather than an access or
@@ -56,6 +57,7 @@ class CodeBindings:
         "client_id",
         "code_challenge",
         "code_challenge_method",
+        "provider_id",
         "redirect_uri",
         "resource",
         "subject",
@@ -73,6 +75,7 @@ class CodeBindings:
         toolset: str,
         subject: str,
         claims: dict[str, object],
+        provider_id: str = DEFAULT_PROVIDER_ID,
     ) -> None:
         self.client_id = client_id
         self.redirect_uri = redirect_uri
@@ -82,6 +85,7 @@ class CodeBindings:
         self.toolset = toolset
         self.subject = subject
         self.claims = claims
+        self.provider_id = provider_id
 
 
 def code_challenge_for(verifier: str) -> str:
@@ -143,6 +147,9 @@ def issue_code(
         # kind-specific `toolset` spelling but not that meaning (an app-kind flow
         # carries the app's name).
         "toolset": bindings.toolset,
+        # The provider the identity was established with, carried so the code grant can
+        # bind the refresh token to it.
+        "idp_id": bindings.provider_id,
     }
     return signing_key.sign(payload)
 

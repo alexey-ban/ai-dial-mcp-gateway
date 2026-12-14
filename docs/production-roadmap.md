@@ -44,7 +44,7 @@ Six items, nothing more. The definition of done: P1–P6 + whatever the threat m
       branch, and an unknown name is refused at the flow's authenticated settings
       read — the system's only existence refusal, discovery having answered it a
       document by the mirror property.
-- [ ] **P4. Generalized IdP federation — the compliance shield.** Replace the
+- [x] **P4. Generalized IdP federation — the compliance shield.** Replace the
       hardcoded Keycloak URL suffixes with standard OIDC discovery from the issuer;
       rename `KEYCLOAK_*` → `IDP_*`; the tested case: **Entra B2C** (per-policy
       issuers, custom claims); the generalization: any OIDC provider whose MCP

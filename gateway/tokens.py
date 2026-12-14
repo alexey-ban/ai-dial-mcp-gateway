@@ -41,6 +41,7 @@ import jwt
 from jwt import exceptions as jwt_exceptions
 
 from gateway.keys import SigningKey, SigningKeyset
+from gateway.providers import DEFAULT_PROVIDER_ID
 from gateway.settings import Settings
 from gateway.state import new_token_id
 
@@ -102,8 +103,14 @@ _CODE_BINDINGS: frozenset[str] = frozenset(
         "code_challenge_method",
         "resource",
         "toolset",
+        "idp_id",
     }
 )
+
+# The member naming the provider a code or refresh token is bound to. Named apart from any
+# claim a provider might itself send (`idp` is common), and always overwritten by the
+# gateway's own value when a token is minted.
+PROVIDER_ID_MEMBER = "idp_id"
 
 
 class IssuanceError(Exception):
@@ -246,6 +253,7 @@ def mint_refresh_token(  # noqa: PLR0913 - signing material, config, and the bin
     expires_at: int,
     custody_claim: str | None = None,
     token_id: str | None = None,
+    provider_id: str | None = None,
 ) -> str:
     """Mint a refresh token: session bindings only, plus an absolute expiry.
 
@@ -284,6 +292,13 @@ def mint_refresh_token(  # noqa: PLR0913 - signing material, config, and the bin
     }
     if custody_claim is not None:
         payload[CUSTODY_CLAIM_MEMBER] = custody_claim
+    if provider_id is not None and provider_id != DEFAULT_PROVIDER_ID:
+        # The provider the carried session belongs to: the refresh grant re-reads claims
+        # from this provider and no other. Inside the signed payload, so it cannot be
+        # re-pointed without the signing key. A token without the member belongs to the
+        # implicit `default` provider, so a single-provider deployment's tokens keep the
+        # shape they have always had.
+        payload[PROVIDER_ID_MEMBER] = provider_id
     return signing_key.sign(payload)
 
 
